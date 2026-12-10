@@ -92,7 +92,7 @@ export default function FleetManagement({ isSupabaseMode }: { isSupabaseMode: bo
 
   const selectedVehicle = vehicles.find((vehicle) => vehicle.id === selectedId) ?? null
   const filteredVehicles = useMemo(() => vehicles.filter((vehicle) => {
-    const matchesText = `${vehicle.registration_number} ${vehicle.vehicle_type} ${vehicle.make} ${vehicle.model}`
+    const matchesText = `${vehicle.registration_number} ${vehicle.vehicle_type} ${vehicle.make} ${vehicle.model} ${vehicle.active_driver_name ?? ''}`
       .toLowerCase().includes(search.toLowerCase())
     return matchesText && (statusFilter === 'all' || vehicle.status === statusFilter)
   }), [search, statusFilter, vehicles])
@@ -272,7 +272,7 @@ export default function FleetManagement({ isSupabaseMode }: { isSupabaseMode: bo
         <section className="panel fleet-list-panel" aria-label="Vehicle list">
           <div className="panel-heading"><h2>Vehicles</h2><button className="icon-button" type="button" aria-label="Refresh fleet data" onClick={() => void refreshAll()}><Clock3 /></button></div>
           <div className="fleet-filters">
-            <label className="search-field"><Search /><input aria-label="Search vehicles" placeholder="Search registration, make, or model" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+            <label className="search-field"><Search /><input aria-label="Search vehicles" placeholder="Search plate, vehicle, or driver name" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
             <label className="field">Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'all' | VehicleStatus)}>
               <option value="all">All statuses</option><option value="active">Active</option><option value="maintenance">Maintenance</option><option value="suspended">Suspended</option><option value="retired">Retired</option>
             </select></label>
@@ -290,7 +290,7 @@ export default function FleetManagement({ isSupabaseMode }: { isSupabaseMode: bo
                     setSelectedId(vehicle.id)
                   }}
                 >
-                  <span className="stat-icon"><Bus /></span><span><strong>{vehicle.registration_number}</strong><small>{vehicle.make} {vehicle.model} · {vehicle.seating_capacity} seats</small></span><span className={`status-pill status-${vehicle.status}`}>{vehicle.status}</span>
+                  <span className="stat-icon"><Bus /></span><span><strong>{vehicle.registration_number}</strong><small>{vehicle.make} {vehicle.model} · {vehicle.seating_capacity} seats · {vehicle.active_driver_name || 'No active driver'}</small></span><span className={`status-pill status-${vehicle.status}`}>{vehicle.status}</span>
                 </button>)}</div>}
         </section>
 
@@ -361,7 +361,9 @@ export default function FleetManagement({ isSupabaseMode }: { isSupabaseMode: bo
                   </select></label>
                   <button className="button button-primary" type="button" disabled={busy || (assignmentDriverId !== '' && (selectedVehicle.status !== 'active' || !requiredDocumentsCurrent))} onClick={() => void runAction(() => fleetService.assignDriver(selectedVehicle.id, assignmentDriverId || null), assignmentDriverId ? 'Driver assignment saved.' : 'Vehicle assignment ended.')}>{busy ? 'Saving…' : assignmentDriverId ? 'Save assignment' : 'End assignment'}</button>
                 </div>
+                {!loading && !driverError && drivers.length === 0 && <p className="fleet-warning" role="status"><AlertTriangle />No active approved drivers are available to assign. Check the application is approved, the driver account is active, and the Driver role is present. Then refresh this page.</p>}
                 {selectedVehicle.status !== 'active' && <p className="fleet-warning"><AlertTriangle />This vehicle is {selectedVehicle.status} and cannot receive a driver assignment.</p>}
+                {selectedVehicle.status === 'active' && !requiredDocumentsCurrent && <p className="fleet-warning"><AlertTriangle />This vehicle cannot be assigned until its latest registration, insurance, and roadworthiness documents are uploaded and approved. Driver application documents do not replace vehicle fleet documents.</p>}
                 <div className="fleet-history">
                   <h3>Assignment history</h3>
                   {assignments.length === 0 ? <p className="muted">No driver assignments recorded.</p>
@@ -432,10 +434,10 @@ export function DriverAssignedVehicle() {
 
   const vehicle = documents[0]
   return <section className="panel driver-fleet-panel">
-    <div className="panel-heading"><div><h2>Assigned vehicle</h2><p className="muted">Vehicle and minimum compliance status</p></div><Bus /></div>
+    <div className="panel-heading"><div><h2>KRAC-assigned vehicle</h2><p className="muted">Optional company vehicle and compliance status</p></div><Bus /></div>
     {loading ? <p className="muted" role="status">Loading assigned vehicle…</p>
       : error ? <p className="fleet-feedback fleet-error" role="alert">{error}</p>
-        : !vehicle ? <p className="muted">No vehicle is currently assigned to your driver account.</p>
+        : !vehicle ? <p className="muted">No KRAC vehicle is assigned. Your own vehicle details were reviewed with your Driver application, so a separate fleet assignment is not required to go online.</p>
           : <>
             <div className="profile-details">
               <div><small>REGISTRATION</small><strong>{vehicle.registration_number}</strong></div>

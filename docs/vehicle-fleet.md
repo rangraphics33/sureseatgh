@@ -11,6 +11,8 @@ The fleet module uses the reviewed migration `supabase/migrations/20261109235000
 - All administrative writes use `SECURITY DEFINER` RPCs that check the existing `current_user_has_permission('vehicles.manage')` helper and write to the existing audit log.
 - RLS allows drivers to read only their currently assigned vehicle and assignment. Driver document status is exposed through a narrow RPC that omits storage paths and filenames. Private file reads and signed URLs require `vehicles.manage`.
 - Assignments require an active vehicle, an active account with an approved driver application and driver role, and current approved insurance and roadworthiness documents. These checks run in the database, not just in React.
+- An approved owner-driver may go online for Morning or Evening on their saved route without a separate KRAC fleet assignment. Passenger searches materialize a dated shared trip for the selected date and daypart; each passenger still creates an individual booking. Going offline stops new bookings while retaining already-booked trips. The exact clock time is not shown for owner-driver availability.
+- Admin-managed KRAC vehicles continue to use fleet assignments and exact scheduled departure times. The public Driver application continues to require the applicant's vehicle details and required documents; drivers who need a KRAC vehicle must follow the separate company-managed onboarding path.
 
 ## Before enabling in an environment
 

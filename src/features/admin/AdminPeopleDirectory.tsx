@@ -62,7 +62,7 @@ export default function AdminPeopleDirectory({ role, onReviewDrivers, canEdit, c
 
   return <>
     <div className="page-title">
-      <div><p className="eyebrow">ADMIN · PEOPLE</p><h1>{label} directory</h1><p className="muted">Account status, contact details and verification information for authorized support.</p></div>
+      <div><p className="eyebrow">ADMIN · PEOPLE</p><h1>{label} directory</h1><p className="muted">Open a person’s details to view their account information, review available documents, edit contact details, and send password recovery.</p></div>
       {role === 'driver' && onReviewDrivers && <button className="button button-primary" onClick={onReviewDrivers}>Review applications</button>}
       <button className="button button-secondary" onClick={() => setReload((value) => value + 1)} disabled={loading}><RefreshCw />{loading ? 'Loading…' : 'Refresh'}</button>
     </div>
@@ -73,7 +73,7 @@ export default function AdminPeopleDirectory({ role, onReviewDrivers, canEdit, c
       : <div className="people-directory-grid">{visible.map((person) => <article className="panel people-card" key={person.user_id}>
         <div className="people-card-heading"><span className="avatar avatar-large">{(person.full_name?.trim().charAt(0) || label[0]).toUpperCase()}</span><div><h2>{person.full_name || `${label} account`}</h2><p className="muted">{person.phone || 'No phone number added'}</p></div><span className={`status-pill ${person.account_status === 'restricted' ? 'status-warning' : ''}`}>{person.account_status}</span></div>
         <dl className="people-detail-grid"><div><dt>Member since</dt><dd>{new Date(person.created_at).toLocaleDateString()}</dd></div><div><dt>Identity verification</dt><dd>{person.identity_verified_at ? 'Approved' : 'Not verified'}</dd></div>{role === 'driver' && <><div><dt>Application</dt><dd>{person.driver_application_status || 'No application'}</dd></div><div><dt>Vehicle</dt><dd>{person.vehicle_type || 'Not provided'}{person.vehicle_registration_number ? ` · ${person.vehicle_registration_number}` : ''}</dd></div><div><dt>Driving experience</dt><dd>{person.experience_years == null ? 'Unavailable' : `${person.experience_years} years`}</dd></div></>}</dl>
-        <div className="people-card-actions"><small className="people-id">Account ID · {person.user_id}</small><button className="button button-secondary" type="button" aria-expanded={expandedId === person.user_id} onClick={() => setExpandedId((current) => current === person.user_id ? '' : person.user_id)}>{expandedId === person.user_id ? 'Hide details' : 'Support details'}</button></div>
+        <div className="people-card-actions"><small className="people-id">Account ID · {person.user_id}</small><button className="button button-secondary" type="button" aria-expanded={expandedId === person.user_id} onClick={() => setExpandedId((current) => current === person.user_id ? '' : person.user_id)}>{expandedId === person.user_id ? 'Hide details' : 'Details, documents & support'}</button></div>
         {expandedId === person.user_id && <AdminPersonSupportDetails userId={person.user_id} role={role} canEdit={canEdit} canResetPassword={canResetPassword} canReadIdentityDocuments={canReadIdentityDocuments} canReadDriverDocuments={canReadDriverDocuments} />}
       </article>)}</div>}
   </>

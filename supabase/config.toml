@@ -40,3 +40,6 @@ verify_jwt = false
 
 [functions.paystack-transport-webhook]
 verify_jwt = false
+
+[functions.invite-staff]
+verify_jwt = true

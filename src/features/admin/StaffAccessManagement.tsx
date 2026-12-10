@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Copy, MailPlus, RefreshCw, UserRound, X } from 'lucide-react'
+import { MailPlus, RefreshCw, UserRound, X } from 'lucide-react'
+import { FunctionsHttpError } from '@supabase/supabase-js'
 import { getSupabaseClient } from '../../services/supabaseClient.ts'
 import AdminPersonSupportDetails from './AdminPersonSupportDetails.tsx'
 
@@ -19,12 +20,19 @@ interface Invitation { id: string; email: string; requested_permissions: string[
 
 function failure(error: unknown, fallback: string) { return error instanceof Error ? error.message : fallback }
 
+async function invitationFailure(error: unknown) {
+  if (error instanceof FunctionsHttpError && error.context instanceof Response) {
+    const body = await error.context.clone().json().catch(() => null) as { error?: unknown } | null
+    if (typeof body?.error === 'string') return body.error
+  }
+  return failure(error, 'Staff invitation could not be created.')
+}
+
 export default function StaffAccessManagement() {
   const [staff, setStaff] = useState<StaffUser[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [email, setEmail] = useState('')
   const [selectedPermissions, setSelectedPermissions] = useState<Permission[]>([])
-  const [inviteLink, setInviteLink] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -71,17 +79,16 @@ export default function StaffAccessManagement() {
 
   async function createInvite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setBusy(true); setError(''); setMessage(''); setInviteLink('')
+    setBusy(true); setError(''); setMessage('')
     try {
-      const { data, error: rpcError } = await getSupabaseClient().rpc('issue_admin_invitation', {
-        p_email: email.trim().toLowerCase(), p_role: 'staff', p_staff_permissions: selectedPermissions,
+      const { data, error: inviteError } = await getSupabaseClient().functions.invoke('invite-staff', {
+        body: { email: email.trim().toLowerCase(), permissions: selectedPermissions },
       })
-      if (rpcError) throw rpcError
-      if (typeof data !== 'string' || !data) throw new Error('The invitation was created but no secure token was returned.')
-      setInviteLink(`${window.location.origin}/accept-invitation?token=${encodeURIComponent(data)}`)
-      setEmail(''); setSelectedPermissions([]); setMessage('Invitation created. Copy this one-time link and send it to the staff member.')
+      if (inviteError) throw inviteError
+      if (data?.status !== 'sent') throw new Error('Invitation email delivery could not be confirmed.')
+      setEmail(''); setSelectedPermissions([]); setMessage('Invitation email sent. The staff member must sign in with the invited email address to accept.')
       setReload((value) => value + 1)
-    } catch (inviteError) { setError(failure(inviteError, 'Staff invitation could not be created.')) }
+    } catch (inviteError) { setError(await invitationFailure(inviteError)) }
     finally { setBusy(false) }
   }
 
@@ -109,15 +116,9 @@ export default function StaffAccessManagement() {
     finally { setBusy(false) }
   }
 
-  async function copyLink() {
-    try { await navigator.clipboard.writeText(inviteLink); setMessage('Invitation link copied.') }
-    catch { setError('Clipboard access failed. Select and copy the invitation link manually.') }
-  }
-
   return <>
     <div className="page-title"><div><p className="eyebrow">ADMIN · ACCESS CONTROL</p><h1>Staff & departments</h1><p className="muted">Invite staff and grant only the permissions needed for their work.</p></div><button className="button button-secondary" onClick={() => setReload((value) => value + 1)} disabled={loading}><RefreshCw />Refresh</button></div>
     {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}{message && <p className="auth-feedback auth-success" role="status">{message}</p>}
-    {inviteLink && <section className="panel invite-link-panel"><div><strong>Staff invitation link</strong><p className="muted">Share it only with the intended person. It expires automatically and is shown here only once.</p></div><code>{inviteLink}</code><button className="button button-secondary" onClick={() => void copyLink()}><Copy />Copy link</button></section>}
     <section className="panel staff-invite-panel"><div className="section-heading"><div><h2>Invite staff member</h2><p className="muted">They can use an existing SureSeat account or create one before accepting.</p></div><MailPlus /></div><form className="staff-invite-form" onSubmit={(event) => void createInvite(event)}><label className="field">Work email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" required /></label><fieldset className="department-options"><legend>Departments and access</legend>{departmentEntries.map(([department, permissions]) => <label className="department-choice" key={department}><input type="checkbox" checked={permissions.every((permission) => selectedPermissions.includes(permission))} onChange={(event) => setSelectedPermissions((current) => event.target.checked ? [...new Set([...current, ...permissions])] : current.filter((permission) => !permissions.includes(permission)))} /><span><strong>{department}</strong><small>{permissions.join(' · ')}</small></span></label>)}</fieldset><button className="button button-primary" disabled={busy}>{busy ? 'Creating invitation…' : 'Create staff invitation'} <MailPlus /></button></form></section>
     <section className="panel staff-list-panel"><div className="section-heading"><div><h2>Active staff</h2><p className="muted">Permission changes take effect immediately.</p></div><span className="status-pill">{staff.length} staff</span></div>
       {loading ? <p className="muted" role="status">Loading staff access…</p> : staff.length === 0 ? <p className="muted">No active staff accounts have accepted an invitation.</p> : staff.map((person) => <article className="staff-user-card" key={person.id}><div className="people-card-heading"><span className="avatar"><UserRound /></span><div><strong>{person.name || 'Staff account'}</strong><small>{person.email || person.id}</small></div></div><div className="staff-department-grid">{departmentEntries.map(([department, permissions]) => <label className="department-choice" key={department}><input type="checkbox" checked={permissions.some((permission) => person.permissions.includes(permission))} disabled={busy} onChange={(event) => { const next = event.target.checked; for (const permission of permissions) if (person.permissions.includes(permission) !== next) void changePermission(person.id, permission, next) }} /><span><strong>{department}</strong><small>{permissions.filter((permission) => person.permissions.includes(permission)).length}/{permissions.length} permissions enabled</small></span></label>)}</div><button type="button" className="button button-secondary" onClick={() => setExpandedStaffId((current) => current === person.id ? '' : person.id)} aria-expanded={expandedStaffId === person.id}>{expandedStaffId === person.id ? 'Hide details' : 'Staff details & password help'}</button>{expandedStaffId === person.id && <AdminPersonSupportDetails userId={person.id} role="staff" canEdit canResetPassword canReadIdentityDocuments={false} canReadDriverDocuments={false} />}</article>)}

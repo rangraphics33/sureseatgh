@@ -6,7 +6,8 @@ export interface TransportDeparture {
   travel_date: string
   departure_time: string
   driver_user_id: string
-  vehicle_id: string
+  vehicle_id: string | null
+  driver_application_id: string | null
   status: 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled'
   capacity: number
 }
@@ -17,6 +18,16 @@ export interface DepartureAssignment {
   seating_capacity: number
   driver_user_id: string
   driver_name: string
+  preferred_route_ids: string[]
+}
+
+export interface DepartureManifestEntry {
+  booking_id: string
+  passenger_name: string
+  pickup_stop: string
+  dropoff_stop: string
+  booking_status: string
+  journey_status: string
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
@@ -29,7 +40,7 @@ export const transportDepartureService = {
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
     const { data, error } = await getSupabaseClient()
       .from('transport_departures')
-      .select('id,route_id,travel_date,departure_time,driver_user_id,vehicle_id,status,capacity')
+      .select('id,route_id,travel_date,departure_time,driver_user_id,vehicle_id,driver_application_id,status,capacity')
       .gte('travel_date', today)
       .in('status', ['scheduled', 'boarding', 'in_progress'])
       .order('travel_date')
@@ -42,6 +53,14 @@ export const transportDepartureService = {
     const { data, error } = await getSupabaseClient().rpc('list_transport_departure_assignments')
     throwOnError(error, 'Could not load eligible vehicle and driver assignments')
     return (data ?? []) as DepartureAssignment[]
+  },
+
+  async listPassengerManifest(departureId: string): Promise<DepartureManifestEntry[]> {
+    const { data, error } = await getSupabaseClient().rpc('admin_list_transport_departure_manifest', {
+      p_departure_id: departureId,
+    })
+    throwOnError(error, 'Could not load passengers for this departure')
+    return (data ?? []) as DepartureManifestEntry[]
   },
 
   async save(input: {

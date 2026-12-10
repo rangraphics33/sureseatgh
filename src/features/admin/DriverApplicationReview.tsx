@@ -146,9 +146,13 @@ export default function DriverApplicationReview() {
                       </div>
                       <dl className="identity-review-meta driver-review-meta">
                         <div><dt>Vehicle registration</dt><dd>{application.vehicleRegistrationNumber}</dd></div>
+                        <div><dt>Passenger seats</dt><dd>{application.seatingCapacity}</dd></div>
                         <div><dt>Driving experience</dt><dd>{application.experienceYears} years</dd></div>
                         <div><dt>Submitted</dt><dd>{formatDate(application.createdAt)}</dd></div>
                       </dl>
+                      <div className="driver-route-preference-summary"><strong>Preferred routes</strong>{application.preferredRoutes.length
+                        ? <ul>{application.preferredRoutes.map((route) => <li key={route.routeId}>{route.name} · via {route.via}</li>)}</ul>
+                        : <p className="muted">No route preference was saved.</p>}</div>
                       <div className="driver-document-list" aria-label="Required application documents">
                         {requiredDocuments.map(({ type, label }) => {
                           const present = submitted.has(type)

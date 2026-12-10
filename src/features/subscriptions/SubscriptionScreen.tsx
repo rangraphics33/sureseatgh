@@ -563,10 +563,13 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
             >
               {changeMode
                 ? (routeChangeCosts?.additionalPayment ? `Continue to payment · ${formatGhs(routeChangeCosts.additionalPayment)}` : 'Apply route change')
-                : (subscription ? renewalMode ? 'Activate renewal in preview' : renewal ? 'Renewal scheduled' : 'Set up renewal' : 'Activate subscription in preview')}
+                : (subscription
+                  ? renewalMode ? isPreviewMode ? 'Activate renewal in preview' : 'Subscription activation unavailable' : renewal ? 'Renewal scheduled' : isPreviewMode ? 'Set up renewal' : 'Renewal unavailable'
+                  : isPreviewMode ? 'Activate subscription in preview' : 'Subscription activation unavailable')}
               <ArrowRight size={17} />
             </button>
           </div>}
+          {!isPreviewMode && <p className="preview-note" role="status">Subscription activation is disabled because live subscription and verified payment services are not connected. Preview activation is only a simulation and does not collect money.</p>}
           {paymentStatus && !pendingChange && !paymentError && <p className={`payment-result ${paymentStatus}`} role="status">
             {paymentStatus === 'succeeded' ? 'Preview payment succeeded.' : `Payment ${paymentStatus}. Your current subscription was not changed.`}
           </p>}
@@ -574,7 +577,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
           {paymentError && <p className="payment-result failed" role="alert">{paymentError}</p>}
           <p className="preview-note">{isPreviewMode
             ? 'Sample standard route fares are illustrative only. Package calculations are for preview; payment confirmation, entitlement and route changes must be verified by the backend.'
-            : 'Subscription state, purchase, payment, and route changes are not connected in API mode. No subscription changes can be made from this screen.'}</p>
+            : 'Subscription state, purchase, payment, and route changes are not connected in live mode. No subscription changes can be made from this screen.'}</p>
         </section>
 
         <aside className="subscription-side">

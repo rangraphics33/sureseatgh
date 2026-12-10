@@ -107,6 +107,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!current) throw new Error('Supabase did not return an authenticated account.')
       return current
     },
+    async signInWithGoogle(returnTo) {
+      if (authMode !== 'supabase') throw new Error('Google sign-in is available only in Supabase authentication mode.')
+      await sureSeatAuth.signInWithGoogle(returnTo)
+    },
     async signUp(email, password, fullName, returnTo) {
       if (authMode !== 'supabase') throw new Error('Registration is available only in Supabase authentication mode.')
       const result = await sureSeatAuth.signUp(email, password, fullName, returnTo)
@@ -127,8 +131,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await refresh()
     },
     async applyForDriver(input: DriverApplicationInput) {
-      await sureSeatAuth.submitDriverApplication(input)
-      await refresh()
+      let submitError: unknown = null
+      try {
+        await sureSeatAuth.submitDriverApplication(input)
+      } catch (error) {
+        submitError = error
+      }
+      await refresh().catch(() => null)
+      if (submitError) throw submitError
     },
     async submitIdentityVerification(file) {
       await sureSeatAuth.submitIdentityVerification(file)

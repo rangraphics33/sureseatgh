@@ -25,7 +25,9 @@ export type DriverDocumentType =
 export interface DriverApplicationInput {
   vehicleType: string
   vehicleRegistrationNumber: string
+  seatingCapacity: number
   experienceYears: number
+  routeIds: string[]
   documents: Record<DriverDocumentType, File>
 }
 
@@ -41,7 +43,9 @@ export interface PendingDriverApplication {
   phone: string | null
   vehicleType: string
   vehicleRegistrationNumber: string
+  seatingCapacity: number
   experienceYears: number
+  preferredRoutes: { routeId: string; name: string; via: string }[]
   createdAt: string
   documents: DriverApplicationDocument[]
 }
@@ -151,6 +155,18 @@ export const sureSeatAuth = {
     })
     throwOnSupabaseError(error, 'Could not sign in')
     return data
+  },
+
+  async signInWithGoogle(returnTo?: string | null) {
+    const safeReturnTo = returnTo?.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\')
+      ? returnTo
+      : null
+    const redirectTo = `${window.location.origin}/auth/callback${safeReturnTo ? `?next=${encodeURIComponent(safeReturnTo)}` : ''}`
+    const { error } = await getSupabaseClient().auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo },
+    })
+    throwOnSupabaseError(error, 'Could not sign in with Google')
   },
 
   async signOut() {
@@ -417,8 +433,14 @@ export const sureSeatAuth = {
     if (!input.vehicleType.trim() || !input.vehicleRegistrationNumber.trim()) {
       throw new Error('Enter the vehicle type and registration number.')
     }
+    if (!Number.isInteger(input.seatingCapacity) || input.seatingCapacity < 1 || input.seatingCapacity > 200) {
+      throw new Error('Enter a passenger seat capacity between 1 and 200.')
+    }
     if (!Number.isInteger(input.experienceYears) || input.experienceYears < 0 || input.experienceYears > 80) {
       throw new Error('Enter valid driving experience between 0 and 80 years.')
+    }
+    if (input.routeIds.length !== 1 || new Set(input.routeIds).size !== 1) {
+      throw new Error('Choose exactly one published route.')
     }
     for (const type of driverDocumentTypes) {
       const file = input.documents[type]
@@ -439,6 +461,7 @@ export const sureSeatAuth = {
         user_id: user.id,
         vehicle_type: input.vehicleType.trim(),
         vehicle_registration_number: input.vehicleRegistrationNumber.trim().toUpperCase(),
+        seating_capacity: input.seatingCapacity,
         experience_years: input.experienceYears,
       })
       .select('id')
@@ -464,13 +487,18 @@ export const sureSeatAuth = {
       })
       throwOnSupabaseError(documentError, `Could not save ${type.replaceAll('_', ' ')} reference`)
     }
+
+    const { error: preferencesError } = await client.rpc('set_my_transport_route_preferences', {
+      p_route_ids: input.routeIds,
+    })
+    throwOnSupabaseError(preferencesError, 'Could not save preferred routes')
   },
 
   async listPendingDriverApplications(): Promise<PendingDriverApplication[]> {
     const client = getSupabaseClient()
     await assertDriverReviewPermission(client)
     const { data, error } = await client.from('driver_applications')
-      .select('id, user_id, vehicle_type, vehicle_registration_number, experience_years, status, created_at')
+      .select('id, user_id, vehicle_type, vehicle_registration_number, seating_capacity, experience_years, status, created_at')
       .eq('status', 'pending')
       .order('created_at', { ascending: true })
     throwOnSupabaseError(error, 'Could not load pending Driver applications')
@@ -498,6 +526,15 @@ export const sureSeatAuth = {
       documentsByApplication.set(row.application_id, documents)
     }
 
+    const { data: routeRows, error: routesError } = await client.rpc('list_pending_driver_route_preferences')
+    throwOnSupabaseError(routesError, 'Could not load applicant route preferences')
+    const preferencesByUser = new Map<string, { routeId: string; name: string; via: string }[]>()
+    for (const route of (routeRows ?? []) as { driver_user_id: string; route_id: string; route_name: string; via: string }[]) {
+      const preferences = preferencesByUser.get(route.driver_user_id) ?? []
+      preferences.push({ routeId: route.route_id, name: route.route_name, via: route.via })
+      preferencesByUser.set(route.driver_user_id, preferences)
+    }
+
     return data.map((application) => ({
       id: application.id,
       userId: application.user_id,
@@ -505,7 +542,9 @@ export const sureSeatAuth = {
       phone: profileByUser.get(application.user_id)?.phone ?? null,
       vehicleType: application.vehicle_type,
       vehicleRegistrationNumber: application.vehicle_registration_number,
+      seatingCapacity: application.seating_capacity,
       experienceYears: application.experience_years,
+      preferredRoutes: preferencesByUser.get(application.user_id) ?? [],
       createdAt: application.created_at,
       documents: documentsByApplication.get(application.id) ?? [],
     }))

@@ -30,6 +30,7 @@ import ScheduledDepartureManagement from './features/admin/ScheduledDepartureMan
 import AdminPeopleDirectory from './features/admin/AdminPeopleDirectory.tsx'
 import StaffAccessManagement from './features/admin/StaffAccessManagement.tsx'
 import DriverTransportWorkspace from './features/driver/DriverTransportWorkspace'
+import DriverRoutePreferences from './features/driver/DriverRoutePreferences.tsx'
 import type { DriverSection } from './features/driver/DriverTransportWorkspace'
 import { canAccessWorkspacePath, isAccountRestricted } from './features/auth/access.ts'
 import { useAuth } from './features/auth/authContext.ts'
@@ -39,6 +40,11 @@ import { transportPaymentService } from './services/transportPayments.ts'
 import './index.css'
 
 type Workspace = 'Passenger' | 'Driver' | 'Admin'
+const workspaceSignInPath: Record<Workspace, string> = {
+  Passenger: '/passenger/login',
+  Driver: '/driver/login',
+  Admin: '/admin/login',
+}
 type AdminDepartment = 'operations' | 'support' | 'fleet' | 'finance' | 'insights'
 type WorkspaceRoute = { workspace: Workspace; section: string } | null
 type Booking = {
@@ -540,7 +546,7 @@ function App() {
     try {
       await signOut()
       setTransportNotifications([])
-      window.location.assign('/')
+      window.location.assign(workspaceSignInPath[workspace])
     } catch (error) {
       setToast(getErrorMessage(error, 'Could not sign out. Please try again.'))
     }
@@ -614,7 +620,8 @@ function App() {
       const booking = authMode === 'supabase'
         ? await transportBookingService.createHold(request)
         : await platformService.createBooking(request)
-      setBookings((current) => [toBooking(booking, showPreviewData), ...current.filter((item) => item.id !== booking.id)])
+      const bookingWithDriver = authMode === 'supabase' ? { ...booking, driver: pendingRide.driver } : booking
+      setBookings((current) => [toBooking(bookingWithDriver, showPreviewData), ...current.filter((item) => item.id !== booking.id)])
       setPendingRide(null)
       setPendingBookingKey('')
       setBookingsPage(1)
@@ -893,7 +900,9 @@ function App() {
             <div className="ride-details"><span><Clock3 />{ride.departure}</span><span><MapPin />Pickup: {pickup}</span><span><MapPin />Drop-off: {dropoff}</span><span><UserRound />{ride.seats}{authMode !== 'supabase' && showPreviewData ? ' sample seats' : ' seats'}</span><strong>{ride.fare === undefined ? journeyFare === null ? 'Fare unavailable' : formatGhs(journeyFare) : formatGhs(ride.fare)}{authMode !== 'supabase' && showPreviewData && <small> preview fare</small>}</strong></div>
             <button type="button" className="button button-primary" onClick={() => bookRide(ride)}>Select ride <ArrowRight size={16} /></button>
           </article>)
-              : <EmptyState icon={<Bus />} title={`No ${departure.toLowerCase()} rides found`} detail={`There are no rides listed for ${departure.toLowerCase()} on this route and date. Try the other departure window.`} action={<button type="button" className="button button-secondary" onClick={() => selectDepartureWindow(departure === 'Morning' ? 'Evening' : 'Morning')}>Check {departure === 'Morning' ? 'evening' : 'morning'} rides</button>} />}
+              : <EmptyState icon={<Bus />} title={`No ${departure.toLowerCase()} rides found`} detail={authMode === 'supabase'
+                ? `No driver is online for ${departure.toLowerCase()} on this route and date, and operations has not scheduled a departure. Drivers with an approved owner-vehicle application can go online for this route and daypart.`
+                : `There are no preview rides for ${departure.toLowerCase()} on this route and date. Try the other departure window.`} action={<button type="button" className="button button-secondary" onClick={() => selectDepartureWindow(departure === 'Morning' ? 'Evening' : 'Morning')}>Check {departure === 'Morning' ? 'evening' : 'morning'} rides</button>} />}
         </section>}
       </>
     )
@@ -977,7 +986,7 @@ function App() {
           ? <><PageTitle eyebrow="DRIVER · PAYOUTS" title="Earnings" detail="Sample earnings overview. Real trip settlements are not connected." /><div className="stats-grid"><StatCard label="This week" value="GH₵ 840" note="Preview total" icon={<Wallet />} /><StatCard label="Completed trips" value="24" note="Sample records" icon={<CheckCircle2 />} /><StatCard label="Next payout" value="Pending" note="Payout setup required" icon={<Clock3 />} /></div><div className="panel"><div className="panel-heading"><h2>Recent earnings</h2><PreviewLabel /></div><div className="table-scroll"><table><thead><tr><th>Date</th><th>Route</th><th>Amount</th><th>Status</th></tr></thead><tbody><tr><td>Sample · Nov 8</td><td>Nungua → Circle</td><td>GH₵ 210</td><td>Preview only</td></tr><tr><td>Sample · Nov 7</td><td>Tema → Circle</td><td>GH₵ 175</td><td>Preview only</td></tr></tbody></table></div></div></>
           : <><PageTitle eyebrow="DRIVER · PAYOUTS" title="Earnings" detail="Trip settlement and payout reporting are not connected." /><EmptyState icon={<Wallet />} title="Earnings unavailable" detail="No live earnings or payout source is connected. No sample totals are shown." /></>
       case 'Driver Profile':
-        return isLoading ? <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account and assigned vehicle." /><SectionSkeleton variant="profile" /></> : <DriverProfile showPreviewData={showPreviewData} authSnapshot={authSnapshot} />
+        return isLoading ? <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account, route and availability." /><SectionSkeleton variant="profile" /></> : <DriverProfile showPreviewData={showPreviewData} authSnapshot={authSnapshot} />
       default:
         return <><PageTitle eyebrow="DRIVER WORKSPACE" title={showPreviewData ? 'Driver overview · Preview' : 'Driver overview'} detail="Your assigned trips and vehicle status." /><div className="stats-grid">{isLoading ? <DashboardSkeleton /> : <><StatCard label="Trips today" value={String(driverTrips.filter((trip) => trip.status !== 'Completed').length)} note={showPreviewData ? 'Assigned sample trips' : 'From connected trip service'} icon={<Bus />} /><StatCard label="Passengers" value={showPreviewData ? '39' : 'Not connected'} note={showPreviewData ? "Across today's sample trips" : 'Passenger totals are unavailable'} icon={<UserRound />} /><StatCard label="Verification" value={showPreviewData ? 'Approved · Preview' : authSnapshot?.driverApplicationStatus ?? 'Unavailable'} note={showPreviewData ? 'Preview status' : 'Driver application status'} icon={<ShieldCheck />} /></>}</div>{showPreviewData ? <div className="panel panel-action"><div><h2>Next assigned trip · Preview</h2><p className="muted">Nungua → Circle via Beach Road · 6:30 AM</p><span className="preview-note">Use a passenger booking code to start this sample trip.</span></div><button className="button button-primary" onClick={() => navigate('Assigned Trips')}>Open assigned trips <ArrowRight size={16} /></button></div> : driverTrips.find((trip) => trip.status === 'Assigned') ? <div className="panel panel-action"><div><h2>Next assigned trip</h2><p className="muted">{driverTrips.find((trip) => trip.status === 'Assigned')?.route} · {driverTrips.find((trip) => trip.status === 'Assigned')?.date}</p><span className="preview-note">Trip control actions depend on the connected API.</span></div><button className="button button-primary" onClick={() => navigate('Assigned Trips')}>Open assigned trips <ArrowRight size={16} /></button></div> : <div className="panel"><p className="muted">No upcoming trip data is available.</p></div>}{showPreviewData ? <div className="panel"><div className="panel-heading"><h2>Before you drive</h2><span className="status-pill">Preview verification</span></div><div className="check-list"><p><CheckCircle2 /> Driver photograph <span>On file · Preview</span></p><p><CheckCircle2 /> Ghana Card <span>Verified · Preview</span></p><p><CheckCircle2 /> Driver licence <span>Verified · Preview</span></p><p><Clock3 /> Vehicle insurance <span>Sample expires 30 Dec</span></p></div></div> : <DriverAssignedVehicle />}</>
     }
@@ -1090,7 +1099,7 @@ function App() {
         if (authMode !== 'supabase' && !showPreviewData) return <><PageTitle eyebrow="ADMIN · NETWORK" title="Pickup point management" detail="Published route information is read-only in API mode." /><div className="panel"><p className="preview-note">Adding, removing, and reordering stops requires the connected admin route service.</p><div className="stop-list">{stopRoute.stops.map((stop, index) => <div className="stop-row" key={`${stop}-${index}`}><span className="stop-index">{index + 1}</span><strong>{stop}</strong></div>)}</div></div></>
         return <><PageTitle eyebrow="ADMIN · NETWORK" title="Pickup point management" detail="Add, remove and reorder boarding and drop-off stops. Changes take effect when you save the route." /><div className="panel"><label className="field">Choose route<select value={routeForStops} onChange={(event) => setRouteForStops(event.target.value)}>{routes.map((route) => <option key={route.id} value={route.id}>{route.name} · {route.via}</option>)}</select></label><form className="inline-form" onSubmit={addStop}><label className="field">New stop<input value={newStop} onChange={(event) => setNewStop(event.target.value)} required placeholder="Enter pickup point" /></label><button className="button button-primary"><Plus />Add stop</button></form><div className="stop-list">{stopRoute.stops.map((stop, index) => <div className="stop-row" key={`${stop}-${index}`}><span className="stop-index">{index + 1}</span><strong>{stop}</strong><div><button className="icon-button" aria-label={`Move ${stop} up`} disabled={index === 0} onClick={() => moveStop(index, -1)}><ArrowUp /></button><button className="icon-button" aria-label={`Move ${stop} down`} disabled={index === stopRoute.stops.length - 1} onClick={() => moveStop(index, 1)}><ArrowDown /></button><button className="icon-button danger-icon" aria-label={`Remove ${stop}`} onClick={() => removeStop(index)}><X /></button></div></div>)}</div><div className="button-row"><button className="button button-secondary" onClick={() => void saveRoute(stopRoute.id, false)} disabled={routeSaving}>{routeSaving ? 'Saving…' : 'Save route draft'}</button><button className="button button-secondary" onClick={() => navigate('Routes')}>Review standard fare</button></div></div></>
       case 'Trips':
-        if (authMode === 'supabase') return <ScheduledDepartureManagement />
+        if (authMode === 'supabase') return <ScheduledDepartureManagement onNavigate={navigate} />
         if (!showPreviewData) return <><PageTitle eyebrow="ADMIN · OPERATIONS" title="Trip monitoring" detail="Authorized admin trip reporting is not connected." /><EmptyState icon={<CalendarDays />} title="No live trip feed available" detail="The current API exposes driver-scoped trip records, not an authorized Admin trip feed. No driver-specific data is shown here." /></>
         return <><PageTitle eyebrow="ADMIN · OPERATIONS" title="Trip monitoring" detail="Preview trip data. These are sample records, not live operations." />{driverTripsError ? <EmptyState icon={<CircleHelp />} title="Trips could not be loaded" detail={driverTripsError} action={<button className="button button-secondary" onClick={() => setDriverTripsReloadKey((key) => key + 1)}>Retry</button>} /> : driverTrips.length ? <div className="panel"><div className="table-scroll"><table><thead><tr><th>Trip</th><th>Route</th><th>Departure</th><th>Passengers</th><th>Status</th></tr></thead><tbody>{driverTrips.map((trip) => <tr key={trip.id}><td>{trip.code}</td><td>{trip.route}</td><td>{trip.date} · {trip.departure}</td><td>{trip.passengers} · sample</td><td><span className="status-pill">{trip.status}</span></td></tr>)}</tbody></table></div><p className="preview-note">All trip entries and passenger counts are sample data.</p></div> : <EmptyState icon={<CalendarDays />} title="No sample trip records available" detail="No preview trips are currently configured." />}</>
       case 'Reports & analytics':
@@ -1148,7 +1157,7 @@ function App() {
           <div className="topbar-actions">
             <button className="icon-button theme-toggle" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon /> : <Sun />}</button>
             <button className="icon-button notification-toggle" aria-label="Open notifications" onClick={() => navigate(workspace === 'Passenger' ? 'Notifications' : workspace === 'Admin' ? 'Notifications' : 'Notifications')}><Bell />{(authMode === 'supabase' ? transportNotifications.some((item) => !item.readAt) : !readNotifications || endTripRequested) && <i />}</button>
-            {authSnapshot && <div className="user-chip"><span className="avatar">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span><span>{authSnapshot.profile.full_name || authSnapshot.user.email || 'SureSeat account'}<small>{accountRestricted ? 'Verification required' : 'Signed in'}</small></span></div>}
+            {authSnapshot && <div className="user-chip"><span className="avatar">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span><span>{authSnapshot.profile.full_name || authSnapshot.user.email || 'SureSeat account'}<small>{workspace === 'Admin' ? 'Admin access' : accountRestricted ? 'Passenger booking restricted' : 'Signed in'}</small></span></div>}
             {!authSnapshot && <div className="user-chip"><span className="avatar">{workspace === 'Admin' ? 'A' : workspace === 'Driver' ? 'K' : 'C'}</span><span>{workspace === 'Admin' ? 'Admin' : workspace === 'Driver' ? 'Kwame Mensah' : 'Commuter'}<small>Preview account</small></span></div>}
             {workspace === 'Admin' && isPlatformAdmin && <label className="admin-department-switcher"><span>Department</span><select aria-label="Switch admin department" value={adminDepartment} onChange={(event) => switchAdminDepartment(event.target.value as AdminDepartment)}>{Object.entries(adminDepartmentLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>}
             {authSnapshot && <button className="button button-secondary" type="button" onClick={() => void handleSignOut()}>Sign out</button>}
@@ -1293,7 +1302,7 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
           <div className="profile-header">
             <span className="avatar avatar-large">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span>
             <div><h2>{authSnapshot.profile.full_name || 'Passenger account'}</h2><p className="muted">{authSnapshot.user.email}</p></div>
-            <span className={`status-pill${restricted ? ' status-warning' : ''}`}>{restricted ? 'Restricted' : 'Account active'}</span>
+            <span className={`status-pill${restricted ? ' status-warning' : ''}`}>{restricted ? 'Passenger booking restricted' : 'Account active'}</span>
           </div>
           <form className="profile-edit-form" onSubmit={(event) => void saveProfile(event)}>
             <h2>Contact details</h2>
@@ -1313,7 +1322,7 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
             {authSnapshot.driverApplicationStatus && <div><small>DRIVER APPLICATION</small><strong>{authSnapshot.driverApplicationStatus}</strong></div>}
           </div>
           <div className="verification-note"><ShieldCheck /><span><strong>Ghana Card verification</strong><small>{restricted
-            ? 'Your account is restricted until verification is approved. You can still sign in, check this status, and contact support.'
+            ? 'Passenger booking and subscription actions are restricted until verification is approved. Sign-in and any assigned staff, Driver, or Admin access remain active.'
             : 'Identity documents are stored privately and reviewed by authorized SureSeat staff.'}</small></span></div>
           {identityUploadError && <p className="auth-feedback auth-error" role="alert">{identityUploadError}</p>}
           {identityUploadMessage && <p className="auth-feedback auth-success" role="status">{identityUploadMessage}</p>}
@@ -1350,12 +1359,13 @@ function DriverProfile({ showPreviewData, authSnapshot }: { showPreviewData: boo
   if (!showPreviewData) {
     const name = authSnapshot?.profile.full_name || 'Driver account'
     const initial = name[0]?.toUpperCase() ?? 'D'
-    return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account and assigned vehicle." />
+    return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account, route and availability." />
       <div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">{initial}</span><div><h2>{name}</h2><p className="muted">{authSnapshot?.user.email ?? 'Email unavailable'}</p></div><span className="status-pill">{authSnapshot?.driverApplicationStatus ?? 'Status unavailable'}</span></div>
         <div className="profile-details"><div><small>DRIVER APPLICATION</small><strong>{authSnapshot?.driverApplicationStatus ?? 'Unavailable'}</strong></div><div><small>ACCOUNT STATUS</small><strong>{authSnapshot?.profile.account_status ?? 'Unavailable'}</strong></div></div>
         <p className="preview-note">Sensitive driver identity documents are available only in the authorized onboarding review workflow.</p>
       </div>
       <DriverAssignedVehicle />
+      <DriverRoutePreferences />
     </>
   }
   return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Sample driver credentials and assigned vehicle information." /><div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">K</span><div><h2>Kwame Mensah</h2><p className="muted">Driver · Account preview</p></div><span className="status-pill">Verified · Sample</span></div><div className="profile-details"><div><small>GHANA CARD</small><strong>•••• •••• 4821 · Sample verified</strong></div><div><small>DRIVER'S LICENCE</small><strong>DL-001-0000 · Sample verified</strong></div><div><small>VEHICLE REGISTRATION</small><strong>GR 4821-24 · Preview</strong></div><div><small>VEHICLE</small><strong>Toyota Coaster · 25 seats</strong></div><div><small>INSURANCE</small><strong>Sample expires 30 Dec</strong></div><div><small>DRIVER PHOTOGRAPH</small><strong>Sample record on file</strong></div></div><p className="preview-note">Sensitive identity and insurance documents are not collected or stored in this preview.</p></div></>

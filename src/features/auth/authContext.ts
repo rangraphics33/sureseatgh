@@ -11,6 +11,7 @@ export interface AuthContextValue {
   error: string
   refresh: () => Promise<AuthSnapshot | null>
   signIn: (email: string, password: string) => Promise<AuthSnapshot>
+  signInWithGoogle: (returnTo?: string | null) => Promise<void>
   signUp: (email: string, password: string, fullName: string, returnTo?: string | null) => Promise<AuthSnapshot | null>
   signOut: () => Promise<void>
   requestPasswordReset: (email: string) => Promise<void>

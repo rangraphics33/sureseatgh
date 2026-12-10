@@ -73,7 +73,7 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
               </a>
               <a className="landing-button landing-button-secondary" href="#routes">View routes</a>
             </div>
-            <p className="landing-account-links">Already have an account? <a href="/passenger/login">Passenger sign in</a><span>·</span><a href="/driver/login">Driver sign in</a></p>
+            <p className="landing-account-links">Already have an account? <a href="/passenger/login">Passenger sign in</a><span>·</span><a href="/driver/login">Driver sign in</a><span>·</span><a href="/driver/register">Apply to drive</a></p>
           </div>
           <div className="landing-hero-art" aria-label="SureSeat commuter van on a route">
             <div className="landing-art-glow" />

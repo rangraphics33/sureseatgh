@@ -23,7 +23,8 @@ const metricIcons: Record<string, ReactNode> = {
   'Active trips': <CalendarDays />,
   'Pending driver applications': <FileCheck2 />,
   'Pending identity reviews': <ShieldCheck />,
-  'Payments & subscriptions': <CreditCard />,
+  'Transport payments': <CreditCard />,
+  Subscriptions: <CreditCard />,
 }
 
 function MetricCard({ metric, loading }: { metric: DashboardMetric; loading: boolean }) {
@@ -34,7 +35,7 @@ function MetricCard({ metric, loading }: { metric: DashboardMetric; loading: boo
       : metric.status === 'not_connected'
         ? 'Not connected'
         : metric.status === 'access_denied'
-          ? 'Restricted'
+          ? 'No permission'
           : 'Unavailable'
   const detail = loading
     ? 'Retrieving authorized data…'
@@ -71,7 +72,7 @@ export default function AdminDashboard({ access, shortcuts, isPreviewMode, isSup
     const request = isSupabaseMode
       ? loadAdminDashboard(queryAccess)
       : Promise.resolve({
-        metrics: ['Accounts', 'Approved driver applications', 'Registered vehicles', 'Bookings', 'Active trips', 'Pending driver applications', 'Pending identity reviews', 'Payments & subscriptions']
+        metrics: ['Accounts', 'Approved driver applications', 'Registered vehicles', 'Bookings', 'Active trips', 'Pending driver applications', 'Pending identity reviews', 'Transport payments', 'Subscriptions']
           .map((label) => ({ label, value: null, status: 'not_connected' as const, detail: 'Authentication preview mode has no live database connection.' })),
         activity: [],
         activityStatus: 'not_connected' as const,
@@ -112,7 +113,7 @@ export default function AdminDashboard({ access, shortcuts, isPreviewMode, isSup
       {error && <div className="panel auth-feedback auth-error" role="alert">{error}</div>}
       <div className="stats-grid dashboard-metrics-grid" aria-live="polite">
         {loading && !metrics.length
-          ? ['Accounts', 'Approved driver applications', 'Registered vehicles', 'Bookings', 'Active trips', 'Pending driver applications', 'Pending identity reviews', 'Payments & subscriptions']
+          ? ['Accounts', 'Approved driver applications', 'Registered vehicles', 'Bookings', 'Active trips', 'Pending driver applications', 'Pending identity reviews', 'Transport payments', 'Subscriptions']
             .map((label) => <MetricCard key={label} metric={{ label, value: null, status: 'not_connected', detail: '' }} loading />)
           : metrics.map((metric) => <MetricCard key={metric.label} metric={metric} loading={loading} />)}
       </div>

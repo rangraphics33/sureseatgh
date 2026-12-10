@@ -23,6 +23,11 @@ export interface AdminPersonDocument {
   applicationId?: string
   documentType?: string
 }
+export interface AdminDriverRoutePreference {
+  route_id: string
+  route_name: string
+  via: string
+}
 
 function throwOnError(error: { message: string } | null, action: string) {
   if (error) throw new Error(`${action}: ${error.message}`)
@@ -82,6 +87,14 @@ export const adminPeopleService = {
       p_phone: phone,
     })
     throwOnError(error, 'Could not update account details')
+  },
+
+  async listDriverRoutePreferences(userId: string): Promise<AdminDriverRoutePreference[]> {
+    const { data, error } = await getSupabaseClient().rpc('list_driver_transport_route_preferences', {
+      p_driver_user_id: userId,
+    })
+    throwOnError(error, 'Could not load preferred driver routes')
+    return (data ?? []) as AdminDriverRoutePreference[]
   },
 
   async sendPasswordReset(email: string) {

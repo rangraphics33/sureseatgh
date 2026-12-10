@@ -3,6 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { ArrowRight, ShieldCheck } from 'lucide-react'
 import App from '../../App.tsx'
 import type { DriverDocumentType } from '../../services/auth.ts'
+import DriverRoutePreferences from '../driver/DriverRoutePreferences.tsx'
+import DriverRouteSelector from '../driver/DriverRouteSelector.tsx'
 import {
   canAccessWorkspacePath,
   canSignInToPortal,
@@ -89,8 +91,8 @@ function VerificationNotice() {
   const verificationStatus = snapshot.identityVerificationStatus ?? 'not submitted'
   return (
     <section className="auth-feedback auth-warning" aria-label="Account verification status">
-      <strong>Account access is restricted until identity verification is approved.</strong>
-      <span>Verification: {verificationStatus}. Deadline: {Number.isNaN(deadline.getTime()) ? 'unavailable' : deadline.toLocaleString()}.</span>
+      <strong>Passenger booking and subscription actions are restricted until identity verification is approved.</strong>
+      <span>Your sign-in and assigned workspace access remain active. Verification: {verificationStatus}. Deadline: {Number.isNaN(deadline.getTime()) ? 'unavailable' : deadline.toLocaleString()}.</span>
       <a href="/passenger/profile-verification">View verification and support options</a>
     </section>
   )
@@ -100,7 +102,9 @@ function DriverApplication() {
   const { snapshot, applyForDriver } = useAuth()
   const [vehicleType, setVehicleType] = useState('')
   const [vehicleRegistrationNumber, setVehicleRegistrationNumber] = useState('')
+  const [seatingCapacity, setSeatingCapacity] = useState('')
   const [experienceYears, setExperienceYears] = useState('0')
+  const [routeIds, setRouteIds] = useState<string[]>([])
   const [documents, setDocuments] = useState<Partial<Record<DriverDocumentType, File>>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -112,6 +116,10 @@ function DriverApplication() {
       setError('Attach all five required documents before submitting.')
       return
     }
+    if (routeIds.length !== 1) {
+      setError('Choose one published route you are willing to drive.')
+      return
+    }
     setBusy(true)
     setError('')
     setNotice('')
@@ -119,10 +127,12 @@ function DriverApplication() {
       await applyForDriver({
         vehicleType,
         vehicleRegistrationNumber,
+        seatingCapacity: Number(seatingCapacity),
         experienceYears: Number(experienceYears),
+        routeIds,
         documents,
       })
-      setNotice('Your Driver application and documents were submitted for review. Your passenger account remains active.')
+      setNotice('Your Driver application and documents were submitted for review. Your SureSeat account remains active while an administrator reviews it.')
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'The application could not be submitted.')
     } finally {
@@ -139,11 +149,11 @@ function DriverApplication() {
   return (
     <main className="entry-page">
       <div className="entry-content">
-        <p className="eyebrow">SAME-ACCOUNT DRIVER APPLICATION</p>
+        <p className="eyebrow">DRIVER APPLICATION</p>
         <h1>Apply to drive with SureSeat</h1>
-        <p className="entry-detail">Submit your vehicle details and required documents. Your existing passenger account remains active. Driver access is granted only after approval.</p>
+        <p className="entry-detail">Submit your vehicle details and required documents. Your SureSeat account stays active while an administrator reviews your application. Driver workspace access begins only after approval.</p>
         {snapshot.driverApplicationStatus === 'pending'
-          ? <p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p>
+          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available. You can update your one working route below.</p><DriverRoutePreferences /><p className="entry-preview-note">After approval, you can go online for Morning or Evening on your route using the vehicle details and documents reviewed with your application. KRAC vehicle assignments remain available when needed.</p></>
           : <>
               {snapshot.driverApplicationStatus === 'rejected' && <p className="auth-feedback auth-warning" role="status">Your previous application was rejected. Correct your details and submit a new application.</p>}
               {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
@@ -155,9 +165,13 @@ function DriverApplication() {
                 <label className="field">Vehicle registration number
                   <input value={vehicleRegistrationNumber} onChange={(event) => setVehicleRegistrationNumber(event.target.value)} maxLength={30} placeholder="e.g. GR 1234-24" required />
                 </label>
+                <label className="field">Passenger seat capacity
+                  <input type="number" value={seatingCapacity} onChange={(event) => setSeatingCapacity(event.target.value)} min="1" max="200" step="1" placeholder="e.g. 15" required />
+                </label>
                 <label className="field">Years of driving experience
                   <input type="number" value={experienceYears} onChange={(event) => setExperienceYears(event.target.value)} min="0" max="80" step="1" required />
                 </label>
+                <DriverRouteSelector selectedRouteIds={routeIds} onChange={setRouteIds} disabled={busy} />
                 <h2>Required documents</h2>
                 <p className="entry-detail">Upload clear images or PDFs. Maximum 10 MB per document. Your documents are stored in private storage.</p>
                 {requiredDriverDocuments.map(({ key, label, accept }) => (
@@ -254,7 +268,14 @@ export default function AuthRouter() {
         const allowedReturn = requested === '/driver-application'
           ? snapshot.roles.includes('passenger')
           : invitationReturn || (!!requested && canAccessWorkspacePath(requested, snapshot))
-        window.location.replace(allowedReturn && requested ? requested : '/workspace')
+        // Keep the user's selected portal after OAuth. A passenger account that
+        // has not yet been approved as a driver should continue to onboarding,
+        // rather than being dropped at the generic workspace chooser.
+        const driverOnboardingReturn = requested?.startsWith('/driver/')
+          && snapshot.roles.includes('passenger')
+          && !snapshot.roles.includes('driver')
+        const fallbackPath = driverOnboardingReturn ? '/driver-application' : '/workspace'
+        window.location.replace(allowedReturn && requested ? requested : fallbackPath)
         return
       }
       const portalPath = resolvedAuthRoute ? portalHome[portal] : null

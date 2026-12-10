@@ -48,10 +48,10 @@ function classifyQueryError(error: { code?: string; message: string }): Pick<Das
 
 async function countRows(
   label: string,
-  table: 'profiles' | 'driver_applications' | 'vehicles' | 'identity_verifications',
+  table: 'profiles' | 'driver_applications' | 'vehicles' | 'identity_verifications' | 'transport_bookings' | 'transport_departures',
   access: AdminDashboardAccess,
   permission: string,
-  status?: string,
+  status?: string | string[],
 ): Promise<DashboardMetric> {
   if (!canRead(access, permission)) {
     return {
@@ -63,7 +63,8 @@ async function countRows(
   }
 
   let query = getSupabaseClient().from(table).select('id', { count: 'exact', head: true })
-  if (status) query = query.eq('status', status)
+  if (typeof status === 'string') query = query.eq('status', status)
+  else if (status) query = query.in('status', status)
   const { count, error } = await query
   if (error) return { label, value: null, ...classifyQueryError(error) }
   if (count === null) {
@@ -73,37 +74,28 @@ async function countRows(
 }
 
 export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<AdminDashboardData> {
-  const [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity] =
+  const [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments] =
     await Promise.all([
       countRows('Accounts', 'profiles', access, 'passengers.read'),
       countRows('Approved driver applications', 'driver_applications', access, 'drivers.approve', 'approved'),
       countRows('Registered vehicles', 'vehicles', access, 'vehicles.manage'),
-      Promise.resolve<DashboardMetric>({
-        label: 'Bookings',
-        value: null,
-        status: 'not_connected',
-        detail: 'A bookings table or admin reporting endpoint is not defined in the current schema.',
-      }),
-      Promise.resolve<DashboardMetric>({
-        label: 'Active trips',
-        value: null,
-        status: 'not_connected',
-        detail: 'A trips table or admin reporting endpoint is not defined in the current schema.',
-      }),
+      countRows('Bookings', 'transport_bookings', access, 'bookings.read'),
+      countRows('Active trips', 'transport_departures', access, 'bookings.read', ['boarding', 'in_progress']),
       countRows('Pending driver applications', 'driver_applications', access, 'drivers.approve', 'pending'),
       countRows('Pending identity reviews', 'identity_verifications', access, 'verification.review', 'pending'),
+      countVerifiedTransportPayments(access),
     ])
 
-  const payments: DashboardMetric = {
-    label: 'Payments & subscriptions',
+  const subscriptions: DashboardMetric = {
+    label: 'Subscriptions',
     value: null,
     status: 'not_connected',
-    detail: 'Payment and subscription reporting is not defined in the current schema.',
+    detail: 'Subscription records and server-side subscription payments are not defined in the current schema.',
   }
   const mayReadAudit = canRead(access, 'audit.read')
   if (!mayReadAudit) {
     return {
-      metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments],
+      metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments, subscriptions],
       activity: [],
       activityStatus: 'access_denied',
       activityDetail: 'Recent activity requires the audit.read permission.',
@@ -119,7 +111,7 @@ export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<
   if (error) {
     const classified = classifyQueryError(error)
     return {
-      metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments],
+      metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments, subscriptions],
       activity: [],
       activityStatus: classified.status,
       activityDetail: classified.detail,
@@ -127,9 +119,26 @@ export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<
   }
 
   return {
-    metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments],
+    metrics: [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments, subscriptions],
     activity: data ?? [],
     activityStatus: 'live',
     activityDetail: 'Authorized recent audit activity.',
+  }
+}
+
+async function countVerifiedTransportPayments(access: AdminDashboardAccess): Promise<DashboardMetric> {
+  const label = 'Transport payments'
+  if (!canRead(access, 'subscriptions.read')) {
+    return { label, value: null, status: 'access_denied', detail: 'Requires the subscriptions.read permission.' }
+  }
+  const { data, error } = await getSupabaseClient().rpc('admin_transport_payment_dashboard_summary')
+  if (error) return { label, value: null, ...classifyQueryError(error) }
+  const summary = Array.isArray(data) ? data[0] : null
+  if (!summary) return { label, value: null, status: 'error', detail: 'Supabase did not return a payment summary.' }
+  return {
+    label,
+    value: Number(summary.verified_count),
+    status: 'live',
+    detail: `${summary.total_attempts} attempts · ${summary.pending_count} in progress · ${summary.review_count} need review. Counts only; no payment or passenger details are exposed.`,
   }
 }

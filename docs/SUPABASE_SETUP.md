@@ -14,7 +14,13 @@ The migration has **not** been applied to the hosted Supabase project. Do not tr
 
 Copy the ignored root `.env.local` example values into your local environment as needed. The supplied development configuration uses the project's URL and publishable key. `.env.local` is ignored by Git. Vite variables are public; only a publishable or legacy anon key belongs in the browser. Never use a `service_role`, `sb_secret_*`, database password, or payment secret in a `VITE_` variable.
 
-The Supabase helper is lazy. It reports a clear configuration error from `getSupabaseClient()` if the URL/key is absent or invalid; importing it does not affect preview mode. No Supabase auth flow is connected to the app yet.
+The Supabase helper is lazy. It reports a clear configuration error from `getSupabaseClient()` if the URL/key is absent or invalid; importing it does not affect preview mode. The app has an explicit Supabase Auth flow, but the example environment defaults it to preview mode until a target project is configured.
+
+## Netlify frontend hosting
+
+`netlify.toml` sets the Vite build command, publishes `dist`, and rewrites client-side routes to `index.html` so direct navigation and refreshes work. Netlify uses Node.js 22.
+
+Set frontend variables in Netlify's site environment settings for each deploy context. Preview deployments can retain `VITE_AUTH_MODE=preview` and `VITE_DATA_MODE=preview`. A Supabase-connected staging deployment requires `VITE_AUTH_MODE=supabase`, the project URL, and its publishable key after the database migrations and Auth URL configuration are ready. These `VITE_` values are public; never add service-role or Resend credentials to Netlify frontend variables. Set `APP_BASE_URL`, `RESEND_FROM_EMAIL`, and `RESEND_API_KEY` as Supabase Edge Function secrets instead.
 
 ## Apply locally
 
@@ -72,7 +78,16 @@ The function refuses to run after a Super Admin already exists and is not execut
 
 ## Invitation delivery
 
-The database invitation function returns a one-time random token to an already authorized administrator and stores only its hash. A trusted invitation sender still needs to deliver an acceptance link. Do not write tokens to application logs or audit details. The recipient must sign in with the invited email before acceptance.
+The `invite-staff` Edge Function authenticates the caller, invokes the permission-checked database invitation function using that caller's JWT, and sends the one-time acceptance link through Resend. The database stores only the token hash. The recipient must sign in with the invited email before acceptance.
+
+Before deploying the function:
+
+1. Verify a sending domain and sender address with Resend.
+2. Set `APP_BASE_URL` to the exact application origin, `RESEND_FROM_EMAIL` to the verified sender, and `RESEND_API_KEY` as Supabase Edge Function secrets. Do not put these values in `VITE_` variables, source files, or this repository.
+3. Configure the production and staging application URLs in Supabase Auth URL Configuration.
+4. Deploy `invite-staff` only after linking the CLI to the intended project and reviewing the target. Its JWT verification is enabled in `supabase/config.toml`.
+
+The invitation is created before the email provider confirms delivery. If delivery fails, the current link is not returned to the browser; create a new invitation to retry, which revokes/replaces the previous pending invitation. Do not write invitation tokens to application logs or audit details.
 
 ## RLS and future SureSeat data
 

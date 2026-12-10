@@ -47,8 +47,9 @@ export function resolveAuthRoute(pathname: string): AuthRoute | null {
   const portalPath = pathname.match(/^\/(passenger|driver|admin)\/(login|register|signup)$/)
   if (portalPath) {
     const [, portalSlug, action] = portalPath
-    if (portalSlug === 'passenger' && (action === 'register' || action === 'signup')) {
-      return { kind: 'register', portal: 'passenger' }
+    if ((portalSlug === 'passenger' || portalSlug === 'driver')
+      && (action === 'register' || action === 'signup')) {
+      return { kind: 'register', portal: portalSlug }
     }
     if (action === 'login') {
       return { kind: 'login', portal: portalSlug as AuthPortal }

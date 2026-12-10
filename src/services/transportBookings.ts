@@ -37,11 +37,10 @@ function throwOnError(error: { message: string } | null, operation: string) {
 }
 
 function displayTime(value: string) {
-  const [hourText, minuteText] = value.split(':')
+  const [hourText] = value.split(':')
   const hour = Number(hourText)
-  const minute = minuteText ?? '00'
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return value
-  return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`
+  return hour < 12 ? 'Morning' : 'Evening'
 }
 
 function toBookingRecord(row: BookingRow, journeyStatus = row.journey_status): BookingRecord {

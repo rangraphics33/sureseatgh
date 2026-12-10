@@ -3,14 +3,17 @@ import { ArrowRight, Bus, CalendarDays, Check, CheckCircle2, FileCheck2, Navigat
 import { SectionSkeleton } from '../../components/Skeleton'
 import { transportDriverService } from '../../services/transportDriver.ts'
 import type { DriverDeparture, DriverManifestEntry } from '../../services/transportDriver.ts'
+import DriverAvailability from './DriverAvailability.tsx'
 
 export type DriverSection = 'Overview' | 'Assigned Trips' | 'Passenger Manifest' | 'Active Trip'
 
 function formatDateTime(date: string, time: string) {
+  const hour = Number(time.slice(0, 2))
+  const daypart = Number.isInteger(hour) ? hour < 12 ? 'Morning' : 'Evening' : time.slice(0, 5)
   const value = new Date(`${date}T${time}`)
   return Number.isNaN(value.getTime())
-    ? `${date} · ${time.slice(0, 5)}`
-    : value.toLocaleString('en-GH', { dateStyle: 'medium', timeStyle: 'short' })
+    ? `${date} · ${daypart}`
+    : `${value.toLocaleDateString('en-GH', { dateStyle: 'medium' })} · ${daypart}`
 }
 
 export default function DriverTransportWorkspace({ section, onNavigate }: {
@@ -139,6 +142,7 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
     {error && <p className="fleet-feedback fleet-error" role="alert">{error}</p>}
     {notice && <p className="fleet-feedback fleet-success" role="status">{notice}</p>}
     {loading ? <SectionSkeleton variant={section === 'Overview' ? 'table' : 'trips'} /> : <>
+      {(section === 'Overview' || section === 'Assigned Trips') && <DriverAvailability />}
       {section === 'Overview' && <>
         <div className="stats-grid">
           <div className="panel stat-card"><div className="stat-top"><span>Upcoming trips</span><span className="stat-icon"><Bus /></span></div><strong>{activeDepartures.length}</strong><small>Assigned to your account</small></div>
@@ -151,7 +155,7 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
 
       {section === 'Assigned Trips' && <>
         <div className="card-list">{activeDepartures.map(departureCard)}</div>
-        {!activeDepartures.length && <div className="empty-state"><CalendarDays /><h3>No upcoming departures</h3><p>Your assigned departures will appear here when an administrator schedules them.</p></div>}
+        {!activeDepartures.length && <div className="empty-state"><CalendarDays /><h3>No upcoming departures</h3><p>When a passenger searches a date that matches your online route and daypart, a dated trip will appear here. Operations can also schedule a trip using a KRAC vehicle.</p></div>}
       </>}
 
       {(section === 'Passenger Manifest' || section === 'Active Trip') && <>

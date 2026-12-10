@@ -16,6 +16,7 @@ export interface Vehicle {
   status: VehicleStatus
   created_at: string
   updated_at: string
+  active_driver_name?: string | null
 }
 
 export interface VehicleDocument {
@@ -120,12 +121,21 @@ export function isFleetSchemaUnavailable(error: unknown): boolean {
 
 export const fleetService = {
   async listVehicles(): Promise<Vehicle[]> {
-    const { data, error } = await getSupabaseClient()
+    const client = getSupabaseClient()
+    const [{ data, error }, { data: driverRows, error: driverError }] = await Promise.all([
+      client
       .from('vehicles')
       .select('id, registration_number, vehicle_type, make, model, model_year, seating_capacity, status, created_at, updated_at')
-      .order('registration_number')
+      .order('registration_number'),
+      client.rpc('list_vehicle_assignment_directory'),
+    ])
     throwOnError(error, 'Could not load vehicles')
-    return data ?? []
+    throwOnError(driverError, 'Could not load assigned driver names')
+    const driverByVehicle = new Map<string, string>()
+    for (const row of (driverRows ?? []) as { vehicle_id: string; driver_name: string }[]) {
+      driverByVehicle.set(row.vehicle_id, row.driver_name)
+    }
+    return (data ?? []).map((vehicle) => ({ ...vehicle, active_driver_name: driverByVehicle.get(vehicle.id) ?? null }))
   },
 
   async listEligibleDrivers(): Promise<EligibleDriver[]> {
