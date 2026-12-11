@@ -546,7 +546,7 @@ function App() {
     try {
       await signOut()
       setTransportNotifications([])
-      window.location.assign(workspaceSignInPath[workspace])
+      window.location.assign(workspaceSignInPath[workspace ?? 'Passenger'])
     } catch (error) {
       setToast(getErrorMessage(error, 'Could not sign out. Please try again.'))
     }
