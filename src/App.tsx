@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import QRCode from 'qrcode'
+import './App.css'
 import {
   ArrowDown, ArrowRight, ArrowUp, BadgeCheck, Bell, Bus, CalendarDays,
   Check, CheckCircle2, ChevronDown, CircleHelp, Clock3, CreditCard,
@@ -29,14 +31,19 @@ import FleetManagement, { DriverAssignedVehicle } from './features/admin/FleetMa
 import ScheduledDepartureManagement from './features/admin/ScheduledDepartureManagement'
 import AdminPeopleDirectory from './features/admin/AdminPeopleDirectory.tsx'
 import StaffAccessManagement from './features/admin/StaffAccessManagement.tsx'
+import AdminSupportManagement from './features/admin/AdminSupportManagement.tsx'
 import DriverTransportWorkspace from './features/driver/DriverTransportWorkspace'
+import PendingDriverOverview from './features/driver/PendingDriverOverview.tsx'
 import DriverRoutePreferences from './features/driver/DriverRoutePreferences.tsx'
 import type { DriverSection } from './features/driver/DriverTransportWorkspace'
 import { canAccessWorkspacePath, isAccountRestricted } from './features/auth/access.ts'
 import { useAuth } from './features/auth/authContext.ts'
+import { sureSeatAuth } from './services/auth.ts'
 import type { AuthSnapshot } from './services/auth.ts'
 import { addRouteStop, formatGhs, getJourneyFare, getRemainingSchedule, getRoutePricingStatus, removeRouteStop, reorderRouteStop } from './utils/pricing'
 import { transportPaymentService } from './services/transportPayments.ts'
+import { transportSubscriptionService } from './services/transportSubscriptions.ts'
+import { supportRequestService } from './services/supportRequests.ts'
 import './index.css'
 
 type Workspace = 'Passenger' | 'Driver' | 'Admin'
@@ -60,6 +67,7 @@ type Booking = {
   fare: number
   status: string
   journeyStatus: 'not_boarded' | 'boarded' | 'completion_requested' | 'completed'
+  coveredBySubscription?: boolean
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -79,6 +87,7 @@ function toBooking(record: BookingRecord, showPreviewData: boolean): Booking {
     vehicle: record.vehicle,
     fare: record.totalFare,
     journeyStatus: record.journeyStatus ?? 'not_boarded',
+    coveredBySubscription: Boolean(record.subscriptionId),
     status: record.status === 'pending_payment'
       ? showPreviewData && record.id.startsWith('PRE-') ? 'Preview hold · pending payment' : 'Pending payment'
       : record.status.replaceAll('_', ' '),
@@ -91,7 +100,7 @@ const navigation: Record<Workspace, { label: string; icon: ReactNode }[]> = {
     { label: 'My Trips', icon: <CalendarDays /> }, { label: 'My Subscription', icon: <Ticket /> },
   ],
   Driver: [
-    { label: 'Overview', icon: <LayoutDashboard /> }, { label: 'Assigned Trips', icon: <CalendarDays /> },
+    { label: 'Overview', icon: <LayoutDashboard /> }, { label: 'Assigned Trips', icon: <CalendarDays /> }, { label: 'Boarding Gate', icon: <CheckCircle2 /> },
     { label: 'Active Trip', icon: <Navigation /> }, { label: 'Earnings', icon: <Wallet /> },
   ],
   Admin: [
@@ -114,6 +123,7 @@ const moreNavigation: Record<Workspace, { label: string; icon: ReactNode }[]> = 
     { label: 'Routes', icon: <Navigation /> }, { label: 'Pickup points', icon: <MapPin /> },
     { label: 'Driver applications', icon: <FileCheck2 /> },
     { label: 'Payments', icon: <CreditCard /> }, { label: 'Identity verification', icon: <FileCheck2 /> },
+    { label: 'Support requests', icon: <Headphones /> },
     { label: 'Reports & analytics', icon: <FileCheck2 /> },
     { label: 'Notifications', icon: <Bell /> }, { label: 'Platform settings', icon: <Settings /> },
     { label: 'Staff & access', icon: <ShieldCheck /> },
@@ -130,7 +140,7 @@ const adminDepartmentLabels: Record<AdminDepartment, string> = {
 }
 const adminDepartmentSections: Record<AdminDepartment, string[]> = {
   operations: ['Overview', 'Bookings', 'Trips', 'Routes', 'Pickup points'],
-  support: ['Passengers', 'Drivers', 'Driver applications', 'Identity verification', 'Notifications'],
+  support: ['Passengers', 'Drivers', 'Driver applications', 'Identity verification', 'Notifications', 'Support requests'],
   fleet: ['Vehicles'],
   finance: ['Payments'],
   insights: ['Reports & analytics', 'Platform settings', 'Staff & access'],
@@ -145,7 +155,7 @@ const adminRowKeys: Record<AdminSection, keyof typeof adminPreviewRows> = {
 }
 
 function getWorkspaceRoute(pathname: string): WorkspaceRoute {
-  const [base, sectionSlug] = pathname.split('/').filter(Boolean)
+  const [base, sectionSlug, ...extraSegments] = pathname.split('/').filter(Boolean)
   const workspace = base?.toLowerCase() === 'passenger'
     ? 'Passenger'
     : base?.toLowerCase() === 'driver'
@@ -155,7 +165,9 @@ function getWorkspaceRoute(pathname: string): WorkspaceRoute {
         : null
   if (!workspace) return null
   const allItems = [...navigation[workspace], ...moreNavigation[workspace]]
-  const section = allItems.find((item) => slugify(item.label) === sectionSlug)?.label
+  const matchedSection = allItems.find((item) => slugify(item.label) === sectionSlug)?.label
+  if (extraSegments.length > 0 || (sectionSlug && !matchedSection)) return { workspace, section: 'Not Found' }
+  const section = matchedSection
   return { workspace, section: section ?? (workspace === 'Passenger' ? 'Home' : 'Overview') }
 }
 
@@ -222,6 +234,7 @@ function App() {
   const [rideSearchVersion, setRideSearchVersion] = useState(0)
   const [pendingRide, setPendingRide] = useState<(typeof previewRides)[number] | null>(null)
   const [pendingBookingKey, setPendingBookingKey] = useState('')
+  const [useSubscriptionEntitlement, setUseSubscriptionEntitlement] = useState(false)
   const [isCreatingBooking, setIsCreatingBooking] = useState(false)
   const [bookingError, setBookingError] = useState('')
   const [bookings, setBookings] = useState<Booking[]>([])
@@ -233,6 +246,7 @@ function App() {
   const [paymentActionId, setPaymentActionId] = useState('')
   const [completionActionId, setCompletionActionId] = useState('')
   const [subscriptionSnapshot, setSubscriptionSnapshot] = useState<SubscriptionSnapshot>({ subscription: null, renewal: null, payments: [] })
+  const [subscriptionReloadKey, setSubscriptionReloadKey] = useState(0)
   const [driverTrips, setDriverTrips] = useState<DriverTrip[]>([])
   const [driverTripsLoading, setDriverTripsLoading] = useState(false)
   const [driverTripsError, setDriverTripsError] = useState('')
@@ -262,6 +276,14 @@ function App() {
   const journeyFare = activeRoute && getRoutePricingStatus(activeRoute).valid
     ? activeRoute.standardFare ?? null
     : null
+  const activeSubscription = subscriptionSnapshot.subscription
+  const subscriptionMatchesSelection = Boolean(activeSubscription && activeRoute
+    && activeSubscription.routeId === activeRoute.id
+    && activeSubscription.pickupIndex === selectedPickupIndex
+    && activeSubscription.dropoffIndex === selectedDropoffIndex
+    && activeSubscription.serviceDates.includes(travelDate)
+    && (activeSubscription.direction === 'both' || activeSubscription.direction.toLowerCase() === departure.toLowerCase())
+    && ['active', 'scheduled'].includes(activeSubscription.status))
   const dropoffOptions = selectedPickupIndex === null || !activeRoute
     ? []
     : activeRoute.stops.map((stop, index) => ({ stop, index })).filter(({ index }) => index > selectedPickupIndex)
@@ -294,6 +316,48 @@ function App() {
   const saveSubscriptionSnapshot = useCallback((snapshot: SubscriptionSnapshot) => {
     setSubscriptionSnapshot(snapshot)
   }, [])
+
+  useEffect(() => {
+    if (authMode !== 'supabase' || !authSnapshot?.user.id) return
+    let cancelled = false
+    void transportSubscriptionService.loadSnapshot().then((snapshot) => {
+      if (!cancelled) setSubscriptionSnapshot(snapshot)
+    }).catch((error: unknown) => {
+      if (!cancelled) setToast(getErrorMessage(error, 'Subscription details could not be loaded.'))
+    })
+    return () => { cancelled = true }
+  }, [authMode, authSnapshot?.user.id, subscriptionReloadKey])
+
+  useEffect(() => {
+    if (authMode !== 'supabase' || !authSnapshot?.user.id) return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('subscription_payment') !== 'return') return
+    const reference = params.get('reference') ?? params.get('trxref')
+    if (!reference) {
+      setToast('Checkout returned without a payment reference. Your subscription remains inactive until payment is verified.')
+      return
+    }
+    let cancelled = false
+    void transportSubscriptionService.verify(reference).then((result) => {
+      if (cancelled) return
+      setToast(result?.status === 'succeeded'
+        ? 'Payment verified. Your subscription is active or scheduled.'
+        : result?.status === 'succeeded_unapplied'
+          ? 'Payment was received after the purchase hold expired. Contact support to resolve it.'
+          : result?.status === 'failed'
+            ? 'Payment was not completed. Your subscription remains inactive.'
+            : 'Payment is still being verified. Your subscription remains inactive until confirmation.')
+      setSubscriptionReloadKey((key) => key + 1)
+      params.delete('subscription_payment')
+      params.delete('reference')
+      params.delete('trxref')
+      const cleaned = `${window.location.pathname}${params.size ? `?${params}` : ''}${window.location.hash}`
+      window.history.replaceState({}, '', cleaned)
+    }).catch((error: unknown) => {
+      if (!cancelled) setToast(getErrorMessage(error, 'Payment could not be verified. Your subscription remains inactive.'))
+    })
+    return () => { cancelled = true }
+  }, [authMode, authSnapshot?.user.id])
 
   useEffect(() => {
     const recipientUserId = authSnapshot?.user.id
@@ -415,18 +479,23 @@ function App() {
   }, [driverTripsReloadKey, showPreviewData, workspace])
 
   useEffect(() => {
-    if (workspace !== 'Passenger' || section !== 'My Trips') return
+    if (workspace !== 'Passenger' || !['My Trips', 'Home'].includes(section)) return
     let cancelled = false
     async function loadBookings() {
       setBookingsLoading(true)
       setBookingsError('')
+      if (section === 'Home') {
+        setBookings([])
+        setBookingsPage(1)
+      }
       try {
+        const page = section === 'Home' ? 1 : bookingsPage
         const result: PaginatedResult<BookingRecord> = authMode === 'supabase'
-          ? await transportBookingService.listMine(bookingsPage)
-          : await platformService.getBookings(bookingsPage)
+          ? await transportBookingService.listMine(page)
+          : await platformService.getBookings(page)
         if (cancelled) return
         const loadedBookings = result.items.map((booking) => toBooking(booking, showPreviewData))
-        setBookings((current) => bookingsPage === 1
+        setBookings((current) => page === 1
           ? loadedBookings
           : [...current.filter((booking) => !loadedBookings.some((loaded) => loaded.id === booking.id)), ...loadedBookings])
         setBookingsHasMore(result.hasMore)
@@ -440,7 +509,7 @@ function App() {
     }
     void loadBookings()
     return () => { cancelled = true }
-  }, [authMode, bookingsPage, bookingsReloadKey, section, workspace, showPreviewData])
+  }, [authMode, authSnapshot?.user.id, bookingsPage, bookingsReloadKey, section, workspace, showPreviewData])
 
   useEffect(() => {
     if (authMode !== 'supabase') return
@@ -522,7 +591,9 @@ function App() {
     }
     if (authMode === 'supabase' && authSnapshot
       && !canAccessWorkspacePath(sectionPath(workspace, next), authSnapshot)) {
-      setToast('Your account does not have permission to open that section.')
+      setToast(workspace === 'Driver' && authSnapshot.driverApplicationStatus === 'pending'
+        ? 'This feature will become available after your driver application has been approved.'
+        : 'Your account does not have permission to open that section.')
       return
     }
     if (next !== 'Booking') {
@@ -596,6 +667,7 @@ function App() {
     setPendingRide(ride)
     setPendingBookingKey(window.crypto.randomUUID())
     setBookingError('')
+    setUseSubscriptionEntitlement(false)
   }
 
   async function confirmBooking() {
@@ -618,17 +690,25 @@ function App() {
         rideId: pendingRide.id,
       }
       const booking = authMode === 'supabase'
-        ? await transportBookingService.createHold(request)
+        ? useSubscriptionEntitlement && subscriptionSnapshot.subscription
+          ? await transportBookingService.createSubscriptionBooking(request, subscriptionSnapshot.subscription.id)
+          : await transportBookingService.createHold(request)
         : await platformService.createBooking(request)
-      const bookingWithDriver = authMode === 'supabase' ? { ...booking, driver: pendingRide.driver } : booking
+      const bookingWithDriver = authMode === 'supabase' ? { ...booking, driver: pendingRide.driver, coveredBySubscription: useSubscriptionEntitlement } : booking
       setBookings((current) => [toBooking(bookingWithDriver, showPreviewData), ...current.filter((item) => item.id !== booking.id)])
       setPendingRide(null)
       setPendingBookingKey('')
       setBookingsPage(1)
-      setToast(authMode !== 'supabase' && showPreviewData
-        ? 'Preview booking hold created. It is not confirmed, and no payment was taken.'
-        : 'Booking request created. Payment is required before it can be confirmed.')
       navigate('My Trips')
+      if (authMode === 'supabase' && !useSubscriptionEntitlement) {
+        setToast('Your seat is held. Opening secure Paystack checkout…')
+        await startTransportPayment(toBooking(bookingWithDriver, showPreviewData))
+      } else if (authMode === 'supabase') {
+        setToast('Your subscription entitlement was verified and one journey was reserved. Your boarding pass is ready in My Trips.')
+        setSubscriptionReloadKey((key) => key + 1)
+      } else {
+        setToast('Preview booking hold created. It is not confirmed, and no payment was taken.')
+      }
     } catch (error) {
       setBookingError(getErrorMessage(error, 'Booking could not be created. Please try again.'))
     } finally {
@@ -916,8 +996,9 @@ function App() {
         return <><PageTitle eyebrow="PASSENGER · TRAVEL" title="My trips" detail="Your confirmed and completed journeys appear here." action={authMode === 'supabase' ? <button className="button button-secondary" type="button" disabled={bookingsLoading} onClick={() => setBookingsReloadKey((key) => key + 1)}><RotateCcw size={16} />Refresh trips</button> : undefined} />
           {isLoading || bookingsLoading ? <SectionSkeleton variant="trips" />
             : bookingsError ? <EmptyState icon={<CircleHelp />} title="Trips could not be loaded" detail={bookingsError} action={<button className="button button-secondary" onClick={() => setBookingsReloadKey((key) => key + 1)}>Retry</button>} />
-              : bookings.length ? <div className="card-list">{bookings.map((booking) => <article className="panel trip-card" key={booking.id}><div className="trip-card-top"><span className="stat-icon"><Ticket /></span><span className="status-pill">{booking.status}</span></div><h2>{booking.route}</h2><p className="muted">{booking.date} · {booking.departure}</p><div className="route-points"><span>{booking.pickup}</span><ArrowRight /><span>{booking.dropoff}</span></div><div className="trip-meta"><span>Booking code <b>{booking.code}</b></span><span>{booking.vehicle} · {booking.driver}</span><b>{formatGhs(booking.fare)} {authMode !== 'supabase' && showPreviewData ? 'preview fare' : ''}</b></div>
+              : bookings.length ? <div className="card-list">{bookings.map((booking) => <article className="panel trip-card" key={booking.id}><div className="trip-card-top"><span className="stat-icon"><Ticket /></span><span className="status-pill">{booking.status}</span></div><h2>{booking.route}</h2><p className="muted">{booking.date} · {booking.departure}</p><div className="route-points"><span>{booking.pickup}</span><ArrowRight /><span>{booking.dropoff}</span></div><div className="trip-meta"><span>Booking code <b>{booking.code}</b></span><span>{booking.vehicle} · {booking.driver}</span><b>{booking.coveredBySubscription ? 'Subscription covered' : `${formatGhs(booking.fare)} ${authMode !== 'supabase' && showPreviewData ? 'preview fare' : ''}`}</b></div>
                 {authMode === 'supabase' && booking.status === 'Pending payment' && <div className="trip-payment-actions"><p className="muted">This seat is held temporarily. Paystack must verify payment before this booking is confirmed.</p><div className="button-row"><button className="button button-primary" disabled={Boolean(paymentActionId)} onClick={() => void startTransportPayment(booking)}><CreditCard />{paymentActionId === booking.id ? 'Opening secure checkout…' : 'Pay with Paystack'}</button><button className="button button-secondary" disabled={Boolean(paymentActionId)} onClick={() => void checkTransportPayment(booking)}>{paymentActionId === booking.id ? 'Checking…' : 'Check payment'}</button></div></div>}
+                {authMode === 'supabase' && booking.status === 'confirmed' && <PassengerBoardingPass booking={booking} />}
                 {authMode === 'supabase' && booking.status === 'confirmed' && booking.journeyStatus === 'boarded' && <div className="trip-payment-actions"><p className="muted">After you have left the vehicle at your destination, request journey completion for your driver to confirm.</p><button className="button button-secondary" type="button" disabled={Boolean(completionActionId)} onClick={() => void requestJourneyCompletion(booking)}>{completionActionId === booking.id ? 'Sending request…' : 'Request journey completion'}</button></div>}
                 {authMode === 'supabase' && booking.journeyStatus === 'completion_requested' && <p className="preview-note">Journey completion requested. Waiting for your driver to confirm.</p>}
                 {authMode === 'supabase' && booking.journeyStatus === 'completed' && <p className="preview-note">Journey completed.</p>}
@@ -927,7 +1008,7 @@ function App() {
               : <EmptyState icon={<Ticket />} title="No trips booked yet" detail={authMode !== 'supabase' && showPreviewData ? 'Your next sample trip will appear here after you create a preview booking hold.' : 'Your bookings will appear here after you make a booking.'} action={<button className="button button-primary" onClick={() => navigate('Booking')}>Book your first trip</button>} />}
         </>
       case 'My Subscription':
-        return <SubscriptionScreen routes={routes} initialSnapshot={subscriptionSnapshot} onSnapshotChange={saveSubscriptionSnapshot} onToast={setToast} allowChanges={!accountRestricted} isPreviewMode={showPreviewData} />
+        return <SubscriptionScreen routes={routes} initialSnapshot={subscriptionSnapshot} refreshKey={subscriptionReloadKey} onSnapshotChange={saveSubscriptionSnapshot} onToast={setToast} allowChanges={!accountRestricted} isPreviewMode={showPreviewData} />
       case 'Live Tracking':
         return showPreviewData
           ? <><PageTitle eyebrow="PASSENGER · LIVE TRACKING" title="Track your ride" detail="Location updates are not connected in this preview." />
@@ -952,14 +1033,19 @@ function App() {
             : <EmptyState icon={<Bell />} title="Live notifications are not connected" detail="Preview notices are hidden in authenticated mode." />}
         </>
       case 'Help & Support':
-        return <><PageTitle eyebrow="PASSENGER · HELP" title="How can we help?" detail="Send a question to the SureSeat support team." /><SupportForm toast={setToast} /></>
+        return <><PageTitle eyebrow="PASSENGER · HELP" title="How can we help?" detail="Send a question to the SureSeat support team." /><SupportForm toast={setToast} authMode={authMode} userId={authSnapshot?.user.id ?? ''} /></>
       default:
-        return <PassengerHome navigate={navigate} booking={bookings[0] ?? null} subscription={subscriptionSnapshot.subscription} routes={routes} showPreviewData={showPreviewData} passengerName={authSnapshot?.profile.full_name || 'Commuter'} />
+        return <PassengerHome navigate={navigate} booking={bookings[0] ?? null} subscription={subscriptionSnapshot.subscription} routes={routes} showPreviewData={showPreviewData} passengerName={authSnapshot?.profile.full_name || 'Commuter'} bookingsLoading={bookingsLoading} bookingsError={bookingsError} onRetryBookings={() => setBookingsReloadKey((key) => key + 1)} />
     }
   }
 
   function renderDriver() {
-    if (authMode === 'supabase' && ['Overview', 'Assigned Trips', 'Passenger Manifest', 'Active Trip'].includes(section)) {
+    if (authMode === 'supabase' && authSnapshot?.driverApplicationStatus === 'pending') {
+      if (section === 'Overview') return <PendingDriverOverview driverName={authSnapshot.profile.full_name ?? ''} onNavigate={navigate} />
+      if (section === 'Notifications') return <><PageTitle eyebrow="DRIVER · UPDATES" title="Application notifications" detail="Application review decisions and account updates." /><div className="button-row"><button className="button button-secondary" type="button" disabled={notificationsLoading} onClick={() => setNotificationsReloadKey((key) => key + 1)}><RotateCcw size={16} />Refresh updates</button><button className="button button-secondary" type="button" disabled={markingNotificationsRead || notificationsLoading || !transportNotifications.some((item) => !item.readAt)} onClick={() => void markTransportNotificationsRead()}>{markingNotificationsRead ? 'Marking…' : 'Mark all read'}</button></div>{notificationsError && <p className="fleet-feedback fleet-error" role="alert">{notificationsError}</p>}{transportNotifications.length ? <div className="card-list">{transportNotifications.map((notification) => <article className="panel notification-card" key={notification.id}><span className="stat-icon"><Bell /></span><div><strong>{notification.title}</strong><p>{notification.message}</p><small className="muted">{new Date(notification.createdAt).toLocaleString()}</small></div></article>)}</div> : <EmptyState icon={<Bell />} title="No application updates yet" detail="We’ll notify you here when an administrator reviews your application." />}</>
+      return <><PageTitle eyebrow="DRIVER · APPROVAL REQUIRED" title={section} detail="Your Driver workspace remains available while the application is reviewed." /><div className="panel"><h2>This feature will become available after your driver application has been approved.</h2><p className="muted">Your application is pending review. Active departures, passenger manifests, Boarding Gate operations and trip controls remain locked. You can still view your application dashboard and notifications.</p><button className="button button-primary" type="button" onClick={() => navigate('Overview')}>Return to application dashboard</button></div></>
+    }
+    if (authMode === 'supabase' && ['Overview', 'Assigned Trips', 'Passenger Manifest', 'Active Trip', 'Boarding Gate'].includes(section)) {
       return <DriverTransportWorkspace section={section as DriverSection} onNavigate={navigate} />
     }
     switch (section) {
@@ -985,6 +1071,18 @@ function App() {
         return showPreviewData
           ? <><PageTitle eyebrow="DRIVER · PAYOUTS" title="Earnings" detail="Sample earnings overview. Real trip settlements are not connected." /><div className="stats-grid"><StatCard label="This week" value="GH₵ 840" note="Preview total" icon={<Wallet />} /><StatCard label="Completed trips" value="24" note="Sample records" icon={<CheckCircle2 />} /><StatCard label="Next payout" value="Pending" note="Payout setup required" icon={<Clock3 />} /></div><div className="panel"><div className="panel-heading"><h2>Recent earnings</h2><PreviewLabel /></div><div className="table-scroll"><table><thead><tr><th>Date</th><th>Route</th><th>Amount</th><th>Status</th></tr></thead><tbody><tr><td>Sample · Nov 8</td><td>Nungua → Circle</td><td>GH₵ 210</td><td>Preview only</td></tr><tr><td>Sample · Nov 7</td><td>Tema → Circle</td><td>GH₵ 175</td><td>Preview only</td></tr></tbody></table></div></div></>
           : <><PageTitle eyebrow="DRIVER · PAYOUTS" title="Earnings" detail="Trip settlement and payout reporting are not connected." /><EmptyState icon={<Wallet />} title="Earnings unavailable" detail="No live earnings or payout source is connected. No sample totals are shown." /></>
+      case 'Notifications':
+        return <><PageTitle eyebrow="DRIVER · UPDATES" title="Notifications" detail="Booking, boarding, and trip updates for your assigned departures." />
+          {authMode === 'supabase'
+            ? <><div className="button-row"><button className="button button-secondary" type="button" disabled={notificationsLoading} onClick={() => setNotificationsReloadKey((key) => key + 1)}><RotateCcw size={16} />Refresh updates</button><button className="button button-secondary" type="button" disabled={markingNotificationsRead || notificationsLoading || !transportNotifications.some((item) => !item.readAt)} onClick={() => void markTransportNotificationsRead()}>{markingNotificationsRead ? 'Marking…' : 'Mark all read'}</button></div>
+              {notificationsError && <p className="fleet-feedback fleet-error" role="alert">{notificationsError}</p>}
+              {notificationsLoading ? <SectionSkeleton variant="trips" /> : transportNotifications.length
+                ? <div className="card-list">{transportNotifications.map((notification) => <article className="panel notification-card" key={notification.id}><span className="stat-icon"><Bell /></span><div><strong>{notification.title}</strong><p>{notification.message}</p><small className="muted">{new Date(notification.createdAt).toLocaleString()} · {notification.readAt ? 'Read' : 'Unread'}</small></div></article>)}</div>
+                : <EmptyState icon={<Bell />} title="No driver updates yet" detail="Boarding and trip notifications will appear here." />}</>
+            : showPreviewData
+              ? <div className="card-list"><article className="panel notification-card"><span className="stat-icon"><Bell /></span><div><strong>Your driver preview workspace is ready.</strong><p className="muted">Driver operations · Preview</p><PreviewLabel /></div></article></div>
+              : <EmptyState icon={<Bell />} title="Notifications unavailable" detail="No live notification source is connected." />}
+        </>
       case 'Driver Profile':
         return isLoading ? <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account, route and availability." /><SectionSkeleton variant="profile" /></> : <DriverProfile showPreviewData={showPreviewData} authSnapshot={authSnapshot} />
       default:
@@ -993,6 +1091,11 @@ function App() {
   }
 
   function renderAdmin() {
+    if (section === 'Support requests') {
+      return authMode === 'supabase' && authSnapshot
+        ? <AdminSupportManagement currentUserId={authSnapshot.user.id} />
+        : <><PageTitle eyebrow="ADMIN · SUPPORT" title="Support requests" detail="Passenger support cases are available in connected staff mode." /><EmptyState icon={<Headphones />} title="Support management unavailable" detail="Connect to the authenticated support service to review cases." /></>
+    }
     if (section === 'Passengers' || section === 'Drivers') {
       if (authMode !== 'supabase') return <><PageTitle eyebrow="ADMIN · PEOPLE" title={`${section} directory`} detail="Account details are available when the authenticated database is connected." /><EmptyState icon={<UserRound />} title="Directory unavailable in preview" detail="No sample personal records are shown here." /></>
       const isAdminRole = authSnapshot?.roles.some((role) => role === 'administrator' || role === 'super_admin') ?? false
@@ -1126,6 +1229,8 @@ function App() {
 
   const activeTripCount = driverTrips.filter((trip) => trip.status === 'In progress').length
 
+  if (!workspace && window.location.pathname !== '/') return <main className="entry-page"><div className="entry-content"><p className="eyebrow">SURESEAT</p><h1>Page not found</h1><p className="entry-detail">That address does not match a SureSeat page.</p><a className="button button-primary" href="/">Return to home</a></div></main>
+
   if (!workspace) return <LandingPage
     theme={theme}
     routes={routes}
@@ -1164,15 +1269,31 @@ function App() {
           </div>
         </header>
         <div className="content-area">
-          {workspace === 'Passenger' ? renderPassenger() : workspace === 'Driver' ? renderDriver() : renderAdmin()}
-      <footer className="page-footer">{authMode === 'supabase' ? 'Payment confirmation and live vehicle location are not available yet' : 'Preview workspace · No live bookings or payment data'} <span>Made for everyday journeys in Ghana</span></footer>
+          {section === 'Not Found'
+            ? <><PageTitle eyebrow="SURESEAT · 404" title="Page not found" detail="This section does not exist in your workspace." /><EmptyState icon={<CircleHelp />} title="That page is unavailable" detail="Check the address or return to your workspace home." action={<button className="button button-primary" type="button" onClick={() => navigate(workspace === 'Passenger' ? 'Home' : 'Overview')}>Go to workspace home</button>} /></>
+            : workspace === 'Passenger' ? renderPassenger() : workspace === 'Driver' ? renderDriver() : renderAdmin()}
+      <footer className="page-footer">{authMode === 'supabase' ? 'Paystack transactions are confirmed by server verification · Live vehicle location is not connected' : 'Preview workspace · No live bookings or payment data'} <span>Made for everyday journeys in Ghana</span></footer>
         </div>
       </main>
-      {pendingRide && <div className="dialog-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true" aria-labelledby="booking-confirm-title"><span className="stat-icon"><Ticket /></span><h2 id="booking-confirm-title">{authMode !== 'supabase' && showPreviewData ? 'Create a sample booking hold?' : 'Create booking hold?'}</h2><p>{activeRoute?.name} · {pickup} → {dropoff || 'Drop-off to be decided'} · {pendingRide.departure}</p><p className="preview-note">{authMode !== 'supabase' && showPreviewData
-        ? 'This creates a preview hold only. It is not confirmed, and no payment will be taken.'
-        : authMode === 'supabase'
-          ? 'Supabase will verify the route, fare, and remaining capacity. This hold stays pending until payment is verified.'
-          : 'The server must validate availability and fare. This request does not confirm the booking or verify payment.'}</p>{bookingError && <p className="form-error" role="alert">{bookingError}</p>}<div className="button-row"><button className="button button-secondary" disabled={isCreatingBooking} onClick={() => { setPendingRide(null); setPendingBookingKey(''); setBookingError('') }}>Go back</button><button className="button button-primary" disabled={isCreatingBooking} onClick={() => void confirmBooking()}>{isCreatingBooking ? 'Creating hold…' : authMode !== 'supabase' && showPreviewData ? 'Create preview hold' : 'Create booking hold'}</button></div></section></div>}
+      {pendingRide && <div className="dialog-backdrop"><section className="confirmation-dialog booking-payment-summary" role="dialog" aria-modal="true" aria-labelledby="booking-confirm-title">
+        <span className="stat-icon"><Ticket /></span><h2 id="booking-confirm-title">{authMode !== 'supabase' && showPreviewData ? 'Review preview booking' : 'Review your booking'}</h2>
+        <dl className="booking-summary-details">
+          <div><dt>Route</dt><dd>{activeRoute?.name ?? '—'}</dd></div><div><dt>Journey</dt><dd>{pickup} → {dropoff || 'Drop-off to be decided'}</dd></div>
+          <div><dt>Travel date</dt><dd>{travelDate || '—'}</dd></div><div><dt>Departure</dt><dd>{pendingRide.departure}</dd></div>
+          <div><dt>Passengers</dt><dd>1 passenger</dd></div><div><dt>Fare per passenger</dt><dd>{journeyFare === null ? '—' : formatGhs(journeyFare)}</dd></div>
+          <div className="booking-summary-total"><dt>Total amount payable</dt><dd>{useSubscriptionEntitlement ? 'Included with package' : journeyFare === null ? '—' : formatGhs(journeyFare)}</dd></div>
+          <div><dt>Payment method</dt><dd>{useSubscriptionEntitlement ? 'Active SureSeat subscription' : authMode === 'supabase' ? 'Paystack · enabled methods, including Mobile Money' : 'Preview only'}</dd></div>
+        </dl>
+        {authMode === 'supabase' && subscriptionMatchesSelection && <label className="subscription-booking-option"><input type="checkbox" checked={useSubscriptionEntitlement} onChange={(event) => setUseSubscriptionEntitlement(event.target.checked)} /> Use my active subscription for this eligible journey</label>}
+        <p className="booking-terms-note">{useSubscriptionEntitlement ? 'The server rechecks the package, remaining journeys, departure capacity and route before consuming one entitlement.' : 'Your seat is held temporarily. Payment must be verified before the hold expires; if it expires, select a departure again.'}</p>
+        <p className="preview-note">{authMode !== 'supabase' && showPreviewData
+          ? 'This creates a preview hold only. It is not confirmed, and no payment will be taken.'
+          : useSubscriptionEntitlement ? 'No additional payment is requested for this package-covered journey.'
+            : authMode === 'supabase' ? 'Supabase verifies the route, fare, and remaining capacity before opening Paystack.'
+              : 'The server must validate availability and fare. This request does not confirm the booking or verify payment.'}</p>
+        {bookingError && <p className="form-error" role="alert">{bookingError}</p>}
+        <div className="button-row"><button className="button button-secondary" disabled={isCreatingBooking} onClick={() => { setPendingRide(null); setPendingBookingKey(''); setBookingError('') }}>Go back</button><button className="button button-primary" disabled={isCreatingBooking} onClick={() => void confirmBooking()}>{isCreatingBooking ? 'Preparing secure checkout…' : useSubscriptionEntitlement ? 'Confirm with Subscription' : authMode !== 'supabase' && showPreviewData ? 'Create preview hold' : 'Proceed to Payment'}</button></div>
+      </section></div>}
       {toast && <div className="toast" role="status"><CheckCircle2 />{toast}<button aria-label="Dismiss message" onClick={() => setToast('')}><X /></button></div>}
       {workspace !== 'Admin' && moreOpen && <div className="more-menu more-menu-mobile" aria-label="More navigation">{moreItems.map((item) => <button key={item.label} className={section === item.label ? 'active' : ''} aria-current={section === item.label ? 'page' : undefined} onClick={() => navigate(item.label)}><span>{item.icon}</span>{item.label}</button>)}</div>}
       {workspace !== 'Admin' && <nav className={`mobile-navigation ${workspace.toLowerCase()}-mobile-navigation`} aria-label={`${workspace} mobile navigation`}>
@@ -1181,6 +1302,37 @@ function App() {
       </nav>}
     </div>
   )
+}
+
+function PassengerBoardingPass({ booking }: { booking: Booking }) {
+  const [token, setToken] = useState('')
+  const [qrImage, setQrImage] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void transportBookingService.getBoardingToken(booking.id)
+      .then(async (value) => {
+        const image = await QRCode.toDataURL(value, {
+          errorCorrectionLevel: 'M', margin: 2, width: 240,
+          color: { dark: '#10243a', light: '#ffffff' },
+        })
+        if (active) { setToken(value); setQrImage(image) }
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(getErrorMessage(loadError, 'Boarding pass could not be loaded.'))
+      })
+    return () => { active = false }
+  }, [booking.id])
+
+  return <section className="panel boarding-pass" aria-label="Passenger boarding pass">
+    <div><h3>Boarding pass</h3><p className="muted">Show this QR code to your assigned driver, or enter the token manually.</p>
+      {token ? <><code className="boarding-token">{token}</code><p className="muted">Booking reference: {booking.code} · 1 passenger</p></>
+        : error ? <p className="fleet-feedback fleet-error" role="alert">{error}</p>
+          : <p className="muted" role="status">Loading secure boarding pass…</p>}
+    </div>
+    {qrImage && <img className="boarding-qr" src={qrImage} alt={`Boarding QR code for ${booking.code}`} />}
+  </section>
 }
 
 function mobileLabel(label: string) {
@@ -1195,13 +1347,16 @@ function mobileLabel(label: string) {
   return labels[label] ?? label
 }
 
-function PassengerHome({ navigate, booking, subscription, routes, showPreviewData, passengerName }: {
+function PassengerHome({ navigate, booking, subscription, routes, showPreviewData, passengerName, bookingsLoading, bookingsError, onRetryBookings }: {
   navigate: (section: string) => void
   booking: Booking | null
   subscription: SubscriptionSnapshot['subscription']
   routes: Route[]
   showPreviewData: boolean
   passengerName: string
+  bookingsLoading: boolean
+  bookingsError: string
+  onRetryBookings: () => void
 }) {
   const subscriptionRoute = routes.find((route) => route.id === subscription?.routeId)
   const remaining = subscription
@@ -1211,7 +1366,9 @@ function PassengerHome({ navigate, booking, subscription, routes, showPreviewDat
 
   return <div className="home-page">
     <section className="welcome-row"><div><p className="eyebrow">YOUR DAILY COMMUTE, SIMPLIFIED</p><h1>Hello, <span>{passengerName}!</span></h1><p className="muted">Where would you like to go today?</p></div><span className="today-date"><CalendarDays /> Ghana · Accra</span></section>
-    {!hasJourney && <>
+    {bookingsLoading && !hasJourney && <div className="panel" role="status"><strong>Loading your current trips…</strong><p className="muted">Checking your latest booking information.</p></div>}
+    {bookingsError && !hasJourney && <div className="panel" role="alert"><strong>Your current trips could not be loaded.</strong><p className="muted">{bookingsError}</p><button type="button" className="button button-secondary" onClick={onRetryBookings}>Retry</button></div>}
+    {!hasJourney && !bookingsLoading && !bookingsError && <>
       <section className="home-hero"><div className="hero-copy"><span className="hero-tag"><i /> YOUR JOURNEY STARTS HERE</span><h2>Your seat.<br />Your journey.<br /><span>Your time.</span></h2><p>Skip the station stress.<br />Travel with confidence.</p></div><img src={heroVan} alt="SureSeat yellow Toyota Coaster commuter van" className="hero-van" /></section>
       <section className="home-booking-cta"><div><p className="eyebrow">LET'S GET YOU THERE</p><h2>Ready to book your ride?</h2><p className="muted">{showPreviewData ? 'Choose a route, pickup and destination to see available sample rides.' : 'Choose a route, pickup, and destination to see available rides.'}</p></div><button className="button button-primary" onClick={() => navigate('Booking')}>Start booking <ArrowRight /></button></section>
       <div className="panel upcoming-empty"><span className="empty-icon"><Ticket /></span><div><strong>No upcoming journeys</strong><p className="muted">Your next trip or subscription will appear here.</p></div><button className="text-button" onClick={() => navigate('My Trips')}>My trips <ArrowRight /></button></div>
@@ -1239,7 +1396,10 @@ function PassengerHome({ navigate, booking, subscription, routes, showPreviewDat
 }
 
 function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => void; authSnapshot: AuthSnapshot | null }) {
-  const { submitIdentityVerification, updateOwnProfile } = useAuth()
+  const { submitIdentityVerification, updateOwnProfile, updateProfilePhoto } = useAuth()
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoError, setPhotoError] = useState('')
   const [identityDocument, setIdentityDocument] = useState<File | null>(null)
   const [profileName, setProfileName] = useState(authSnapshot?.profile.full_name ?? '')
   const [profilePhone, setProfilePhone] = useState(authSnapshot?.profile.phone ?? '')
@@ -1249,6 +1409,20 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
   const [identityUploadBusy, setIdentityUploadBusy] = useState(false)
   const [identityUploadError, setIdentityUploadError] = useState('')
   const [identityUploadMessage, setIdentityUploadMessage] = useState('')
+
+  useEffect(() => {
+    let active = true
+    if (!authSnapshot?.profile.avatar_path) {
+      setProfilePhotoUrl(null)
+      return () => { active = false }
+    }
+    void sureSeatAuth.getOwnProfilePhotoUrl().then((url) => {
+      if (active) setProfilePhotoUrl(url)
+    }).catch(() => {
+      if (active) setProfilePhotoUrl(null)
+    })
+    return () => { active = false }
+  }, [authSnapshot?.profile.avatar_path])
 
   if (authSnapshot) {
     const deadline = new Date(authSnapshot.profile.verification_deadline_at)
@@ -1295,14 +1469,36 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
       }
     }
 
+    async function uploadProfilePhoto(file: File | undefined) {
+      if (!file) return
+      setPhotoBusy(true)
+      setPhotoError('')
+      try {
+        const oldPhotoRemoved = await updateProfilePhoto(file)
+        setProfilePhotoUrl(await sureSeatAuth.getOwnProfilePhotoUrl())
+        toast(oldPhotoRemoved ? 'Your profile photo has been updated.' : 'Your photo was updated; the previous private image could not be removed.')
+      } catch (error) {
+        setPhotoError(getErrorMessage(error, 'Your profile photo could not be updated.'))
+      } finally {
+        setPhotoBusy(false)
+      }
+    }
+
     return (
       <>
         <PageTitle eyebrow="PASSENGER · ACCOUNT" title="Profile & verification" detail="Review your account and identity verification status." />
         <section className="panel profile-form">
           <div className="profile-header">
-            <span className="avatar avatar-large">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span>
+            {profilePhotoUrl ? <img className="avatar avatar-large profile-photo" src={profilePhotoUrl} alt="Your profile" /> : <span className="avatar avatar-large">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span>}
             <div><h2>{authSnapshot.profile.full_name || 'Passenger account'}</h2><p className="muted">{authSnapshot.user.email}</p></div>
             <span className={`status-pill${restricted ? ' status-warning' : ''}`}>{restricted ? 'Passenger booking restricted' : 'Account active'}</span>
+          </div>
+          <div className="profile-photo-control">
+            <label className="field">Profile photo (JPG, PNG, or WebP; maximum 5 MB)
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoBusy} onChange={(event) => { void uploadProfilePhoto(event.target.files?.[0]); event.currentTarget.value = '' }} />
+            </label>
+            {photoBusy && <p className="muted" role="status">Uploading photo…</p>}
+            {photoError && <p className="auth-feedback auth-error" role="alert">{photoError}</p>}
           </div>
           <form className="profile-edit-form" onSubmit={(event) => void saveProfile(event)}>
             <h2>Contact details</h2>
@@ -1371,13 +1567,104 @@ function DriverProfile({ showPreviewData, authSnapshot }: { showPreviewData: boo
   return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Sample driver credentials and assigned vehicle information." /><div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">K</span><div><h2>Kwame Mensah</h2><p className="muted">Driver · Account preview</p></div><span className="status-pill">Verified · Sample</span></div><div className="profile-details"><div><small>GHANA CARD</small><strong>•••• •••• 4821 · Sample verified</strong></div><div><small>DRIVER'S LICENCE</small><strong>DL-001-0000 · Sample verified</strong></div><div><small>VEHICLE REGISTRATION</small><strong>GR 4821-24 · Preview</strong></div><div><small>VEHICLE</small><strong>Toyota Coaster · 25 seats</strong></div><div><small>INSURANCE</small><strong>Sample expires 30 Dec</strong></div><div><small>DRIVER PHOTOGRAPH</small><strong>Sample record on file</strong></div></div><p className="preview-note">Sensitive identity and insurance documents are not collected or stored in this preview.</p></div></>
 }
 
-function SupportForm({ toast }: { toast: (message: string) => void }) {
-  function submit(event: FormEvent<HTMLFormElement>) {
+function SupportForm({ toast, authMode, userId }: { toast: (message: string) => void; authMode: string; userId: string }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [reference, setReference] = useState('')
+  const [requests, setRequests] = useState<Awaited<ReturnType<typeof supportRequestService.listMine>>>([])
+
+  useEffect(() => {
+    if (authMode !== 'supabase' || !userId) return
+    let active = true
+    void supportRequestService.listMine(userId).then((rows) => {
+      if (active) setRequests(rows)
+    }).catch((loadError: unknown) => {
+      if (active) setError(getErrorMessage(loadError, 'Support requests could not be loaded.'))
+    })
+    return () => { active = false }
+  }, [authMode, userId])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    toast('Your message was saved in preview. Support messaging is not connected.')
-    event.currentTarget.reset()
+    const form = event.currentTarget
+    setError('')
+    if (authMode !== 'supabase') {
+      toast('Support requests can be submitted after connecting your account to Supabase.')
+      return
+    }
+    if (!userId) {
+      setError('Sign in again before sending your support request.')
+      return
+    }
+    const values = new FormData(form)
+    setSaving(true)
+    try {
+      const referenceCode = await supportRequestService.create({
+        userId,
+        topic: values.get('topic') as import('./services/supportRequests.ts').SupportTopic,
+        message: String(values.get('message') ?? ''),
+        replyEmail: String(values.get('replyEmail') ?? ''),
+      })
+      setReference(referenceCode)
+      setRequests(await supportRequestService.listMine(userId))
+      form.reset()
+    } catch (submitError) {
+      setError(getErrorMessage(submitError, 'Your support request could not be sent. Please retry.'))
+    } finally {
+      setSaving(false)
+    }
   }
-  return <form className="panel support-form" onSubmit={submit}><label className="field">What do you need help with?<select required defaultValue=""><option value="" disabled>Select a topic</option><option>Booking a ride</option><option>My trip</option><option>Payments</option><option>Account verification</option><option>Other</option></select></label><label className="field">Message<textarea required minLength={10} rows={5} placeholder="Tell us how we can help (at least 10 characters)" /></label><label className="field">Email for a reply<input type="email" required placeholder="you@example.com" /></label><button className="button button-primary"><Headphones />Send support request</button><p className="preview-note">Preview only: this form does not send personal information to a server.</p></form>
+  return <><form className="panel support-form" onSubmit={(event) => void submit(event)}><label className="field">What do you need help with?<select name="topic" required defaultValue=""><option value="" disabled>Select a topic</option><option>Booking a ride</option><option>My trip</option><option>Payments</option><option>Account verification</option><option>Other</option></select></label><label className="field">Message<textarea name="message" required minLength={10} maxLength={5000} rows={5} placeholder="Tell us how we can help (at least 10 characters)" /></label><label className="field">Email for a reply<input name="replyEmail" type="email" required maxLength={254} placeholder="you@example.com" /></label>{error && <p className="form-error" role="alert">{error}</p>}{reference && <p className="fleet-feedback fleet-success" role="status">Support request sent. Reference: <strong>{reference}</strong></p>}<button className="button button-primary" disabled={saving}><Headphones />{saving ? 'Sending…' : 'Send support request'}</button>{authMode === 'supabase' ? <p className="preview-note">Your request is stored securely and visible to authorized support staff.</p> : <p className="preview-note">Connect Supabase authentication to send a request to the support team.</p>}</form>
+    {requests.length > 0 && <section className="panel support-history"><h2>Your recent requests</h2>{requests.map((request) => <SupportRequestThread key={request.id} request={request} userId={userId} onUpdated={async () => setRequests(await supportRequestService.listMine(userId))} />)}</section>}
+  </>
+}
+
+function SupportRequestThread({ request, userId, onUpdated }: {
+  request: Awaited<ReturnType<typeof supportRequestService.listMine>>[number]
+  userId: string
+  onUpdated: () => Promise<void>
+}) {
+  const [messages, setMessages] = useState<Awaited<ReturnType<typeof supportRequestService.listMessages>>>([])
+  const [reply, setReply] = useState('')
+  const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void supportRequestService.listMessages(request.id).then((rows) => {
+      if (active) setMessages(rows)
+    }).catch((loadError: unknown) => {
+      if (active) setError(getErrorMessage(loadError, 'Replies could not be loaded.'))
+    })
+    return () => { active = false }
+  }, [open, request.id])
+
+  async function sendReply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      await supportRequestService.reply(request.id, reply)
+      setReply('')
+      setMessages(await supportRequestService.listMessages(request.id))
+      await onUpdated()
+    } catch (replyError) {
+      setError(getErrorMessage(replyError, 'Reply could not be sent.'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <article className="support-thread-summary">
+    <div className="support-thread-top"><div><strong>{request.topic}</strong><small>{new Date(request.createdAt).toLocaleString()} · {request.status.replaceAll('_', ' ')}</small></div><code>SUP-{request.id.slice(0, 8).toUpperCase()}</code><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? 'Hide conversation' : 'View conversation'}</button></div>
+    {open && <div className="support-conversation">{messages.map((message) => <article className={`support-message ${message.authorUserId === userId ? 'from-support' : ''}`} key={message.id}><small>{message.authorUserId === userId ? 'You' : 'Support team'} · {new Date(message.createdAt).toLocaleString()}</small><p>{message.message}</p></article>)}
+      {error && <p role="alert" className="fleet-feedback fleet-error">{error}</p>}
+      {request.status !== 'closed' && <form className="inline-form" onSubmit={(event) => void sendReply(event)}><label className="field">Reply<textarea value={reply} onChange={(event) => setReply(event.target.value)} maxLength={5000} required rows={2} /></label><button type="submit" className="button button-secondary" disabled={saving}>{saving ? 'Sending…' : 'Send reply'}</button></form>}
+      {request.status === 'closed' && <p className="muted">This request is closed. Send a new request if you need more help.</p>}
+    </div>}
+  </article>
 }
 
 export default App

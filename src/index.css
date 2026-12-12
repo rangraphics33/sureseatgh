@@ -851,9 +851,12 @@ td .status-pill { font-size: 8px; }
 .landing-button svg { width: 15px; height: 15px; }
 .landing-button-primary { background: var(--gold); color: var(--deep-green); box-shadow: 0 8px 24px rgb(251 176 59 / 20%); }
 .landing-button-secondary { border: 1px solid rgb(255 255 255 / 28%); background: rgb(255 255 255 / 5%); color: #fff; }
-.landing-account-links { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 17px 0 0; color: rgb(255 255 255 / 68%); font-size: 10px; }
-.landing-account-links a { color: #fff; font-weight: 700; text-underline-offset: 3px; }
-.landing-account-links a:hover { color: var(--gold); }
+.landing-account-links { max-width: 475px; margin-top: 17px; }
+.landing-account-label { display: block; margin-bottom: 9px; color: rgb(255 255 255 / 68%); font-size: 10px; }
+.landing-account-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.landing-account-actions a { min-height: 42px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 10px; border: 1px solid rgb(255 255 255 / 20%); border-radius: 10px; background: rgb(255 255 255 / 7%); color: #fff; font-size: 9px; font-weight: 650; line-height: 1.25; text-align: center; text-decoration: none; transition: border-color .2s ease, background .2s ease, color .2s ease, transform .2s ease; }
+.landing-account-actions a:hover { border-color: rgb(251 176 59 / 55%); background: rgb(251 176 59 / 10%); color: var(--gold); transform: translateY(-1px); }
+.landing-account-actions svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .landing-hero-art { min-height: 365px; position: relative; display: flex; align-items: center; justify-content: center; }
 .landing-art-glow { width: 68%; height: 55%; position: absolute; top: 26%; left: 18%; border-radius: 50%; background: rgb(251 176 59 / 18%); filter: blur(50px); }
 .landing-van-motion { width: 100%; position: relative; z-index: 1; display: grid; place-items: center; animation: landing-van-arrive 1.35s cubic-bezier(.2,.78,.22,1) both, landing-van-drive 6s ease-in-out 1.35s infinite alternate; }
@@ -963,6 +966,8 @@ td .status-pill { font-size: 8px; }
   .landing-hero-copy { padding-bottom: 0; }
   .landing-hero-copy h1 { max-width: 420px; font-size: clamp(42px, 11vw, 58px); letter-spacing: -2px; }
   .landing-hero-copy > p:not(.landing-preview-note) { font-size: 13px; }
+  .landing-account-actions { grid-template-columns: 1fr; }
+  .landing-account-actions a { min-height: 40px; justify-content: flex-start; padding-inline: 14px; font-size: 10px; }
   .landing-hero-art { min-height: 230px; margin-top: 14px; }
   .landing-hero-art img { width: 115%; max-width: 480px; margin: 10px -8% 0 0; }
   .landing-about-points { grid-template-columns: 1fr; }
@@ -1021,6 +1026,13 @@ td .status-pill { font-size: 8px; }
 .auth-card h1, .entry-content h1 { margin: 4px 0 11px; font-family: "Sora", sans-serif; font-size: clamp(27px, 5vw, 36px); letter-spacing: -1.2px; line-height: 1.15; }
 .auth-form { display: grid; gap: 16px; }
 .auth-form .field { font-size: 11px; }
+.auth-form .document-file-input { padding: 0; overflow: hidden; }
+.auth-form .document-file-input::file-selector-button,
+.auth-form .document-file-input::-webkit-file-upload-button { min-height: 42px; margin: 0 12px 0 0; padding: 0 14px; border: 0; border-right: 1px solid var(--border); background: var(--surface-soft); color: var(--text); font: inherit; font-size: 10px; font-weight: 750; cursor: pointer; }
+.auth-form .document-file-input:hover::file-selector-button,
+.auth-form .document-file-input:hover::-webkit-file-upload-button { background: #eaf3ef; color: var(--green); }
+:root[data-theme="dark"] .auth-form .document-file-input:hover::file-selector-button,
+:root[data-theme="dark"] .auth-form .document-file-input:hover::-webkit-file-upload-button { background: #254237; color: #a0dec3; }
 .password-input-wrap { position: relative; display: block; }
 .password-input-wrap input { padding-right: 48px; }
 .password-visibility { position: absolute; top: 50%; right: 7px; display: grid; width: 36px; height: 36px; place-items: center; padding: 0; transform: translateY(-50%); border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }

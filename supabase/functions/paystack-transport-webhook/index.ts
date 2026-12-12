@@ -1,4 +1,4 @@
-import { getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference, verifyPaystackWebhook, applyVerifiedTransaction } from '../_shared/paystack.ts'
+import { getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference, verifyPaystackWebhook, applyVerifiedTransaction, applyVerifiedSubscriptionTransaction } from '../_shared/paystack.ts'
 
 Deno.serve(async (request) => {
   if (request.method !== 'POST') return jsonResponse(405, { error: 'Method not allowed.' })
@@ -16,6 +16,19 @@ Deno.serve(async (request) => {
 
     const service = getServiceClient()
     const reference = event.data.reference
+    if (reference.startsWith('SS-SUB-')) {
+      const { data: subscriptionAttempt, error: subscriptionError } = await service.from('transport_subscription_payment_attempts')
+        .select('provider_reference').eq('provider_reference', reference).maybeSingle()
+      if (subscriptionError) throw new Error('Could not load subscription payment attempt.')
+      if (!subscriptionAttempt) return new Response(null, { status: 200 })
+      const verifiedSubscription = await verifyPaystackReference(reference, getPaystackSecret())
+      if (!verifiedSubscription.found || !verifiedSubscription.transaction || verifiedSubscription.providerStatus !== 'success') {
+        return jsonResponse(503, { error: 'Paystack transaction verification is temporarily unavailable.' })
+      }
+      await applyVerifiedSubscriptionTransaction(service, reference, verifiedSubscription.transaction, true)
+      return new Response(null, { status: 200 })
+    }
+
     const { data: attempt, error } = await service.from('transport_payment_attempts')
       .select('provider_reference').eq('provider_reference', reference).maybeSingle()
     if (error) throw new Error('Could not load payment attempt.')

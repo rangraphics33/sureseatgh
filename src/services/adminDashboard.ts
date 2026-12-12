@@ -74,7 +74,7 @@ async function countRows(
 }
 
 export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<AdminDashboardData> {
-  const [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments] =
+  const [accounts, approvedDrivers, vehicles, bookings, activeTrips, pendingApplications, pendingIdentity, payments, subscriptions] =
     await Promise.all([
       countRows('Accounts', 'profiles', access, 'passengers.read'),
       countRows('Approved driver applications', 'driver_applications', access, 'drivers.approve', 'approved'),
@@ -84,14 +84,8 @@ export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<
       countRows('Pending driver applications', 'driver_applications', access, 'drivers.approve', 'pending'),
       countRows('Pending identity reviews', 'identity_verifications', access, 'verification.review', 'pending'),
       countVerifiedTransportPayments(access),
+      countTransportSubscriptions(access),
     ])
-
-  const subscriptions: DashboardMetric = {
-    label: 'Subscriptions',
-    value: null,
-    status: 'not_connected',
-    detail: 'Subscription records and server-side subscription payments are not defined in the current schema.',
-  }
   const mayReadAudit = canRead(access, 'audit.read')
   if (!mayReadAudit) {
     return {
@@ -124,6 +118,20 @@ export async function loadAdminDashboard(access: AdminDashboardAccess): Promise<
     activityStatus: 'live',
     activityDetail: 'Authorized recent audit activity.',
   }
+}
+
+async function countTransportSubscriptions(access: AdminDashboardAccess): Promise<DashboardMetric> {
+  const label = 'Subscriptions'
+  if (!canRead(access, 'subscriptions.read')) {
+    return { label, value: null, status: 'access_denied', detail: 'Requires the subscriptions.read permission.' }
+  }
+  const { data, error } = await getSupabaseClient().rpc('admin_transport_subscription_dashboard_summary')
+  if (error) return { label, value: null, ...classifyQueryError(error) }
+  const row = Array.isArray(data) ? data[0] : data
+  if (!row || typeof row.active_or_scheduled !== 'number') {
+    return { label, value: null, status: 'error', detail: 'Supabase did not return subscription metrics.' }
+  }
+  return { label, value: row.active_or_scheduled, status: 'live', detail: `${row.pending_payment} packages pending payment; ${row.verified_payment_count} verified subscription payments.` }
 }
 
 async function countVerifiedTransportPayments(access: AdminDashboardAccess): Promise<DashboardMetric> {

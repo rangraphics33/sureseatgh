@@ -19,6 +19,7 @@ import AuthScreen from './AuthScreen.tsx'
 import type { AuthScreenKind } from './AuthScreen.tsx'
 import { useAuth } from './authContext.ts'
 import { getSupabaseClient } from '../../services/supabaseClient.ts'
+import DriverApplicationStatus from '../driver/DriverApplicationStatus.tsx'
 
 const requiredDriverDocuments = [
   { key: 'ghana_card', label: 'Ghana Card', accept: 'image/jpeg,image/png,application/pdf' },
@@ -32,10 +33,6 @@ function hasAllDriverDocuments(
   documents: Partial<Record<DriverDocumentType, File>>,
 ): documents is Record<DriverDocumentType, File> {
   return requiredDriverDocuments.every(({ key }) => documents[key] !== undefined)
-}
-
-function LoadingPage({ message }: { message: string }) {
-  return <main className="entry-page"><div className="entry-content"><p className="eyebrow">SURESEAT ACCOUNT</p><h1>{message}</h1><p className="entry-detail" role="status">Please wait while your account access is checked.</p></div></main>
 }
 
 function AccessMessage({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
@@ -124,7 +121,7 @@ function DriverApplication() {
     setError('')
     setNotice('')
     try {
-      await applyForDriver({
+      const applicationId = await applyForDriver({
         vehicleType,
         vehicleRegistrationNumber,
         seatingCapacity: Number(seatingCapacity),
@@ -132,7 +129,7 @@ function DriverApplication() {
         routeIds,
         documents,
       })
-      setNotice('Your Driver application and documents were submitted for review. Your SureSeat account remains active while an administrator reviews it.')
+      window.location.assign(`/driver-application-submitted?application=${encodeURIComponent(applicationId)}`)
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'The application could not be submitted.')
     } finally {
@@ -153,7 +150,7 @@ function DriverApplication() {
         <h1>Apply to drive with SureSeat</h1>
         <p className="entry-detail">Submit your vehicle details and required documents. Your SureSeat account stays active while an administrator reviews your application. Driver workspace access begins only after approval.</p>
         {snapshot.driverApplicationStatus === 'pending'
-          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available. You can update your one working route below.</p><DriverRoutePreferences /><p className="entry-preview-note">After approval, you can go online for Morning or Evening on your route using the vehicle details and documents reviewed with your application. KRAC vehicle assignments remain available when needed.</p></>
+          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><DriverRoutePreferences /></>
           : <>
               {snapshot.driverApplicationStatus === 'rejected' && <p className="auth-feedback auth-warning" role="status">Your previous application was rejected. Correct your details and submit a new application.</p>}
               {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
@@ -177,6 +174,7 @@ function DriverApplication() {
                 {requiredDriverDocuments.map(({ key, label, accept }) => (
                   <label className="field" key={key}>{label}
                     <input
+                      className="document-file-input"
                       type="file"
                       accept={accept}
                       required
@@ -238,6 +236,10 @@ export default function AuthRouter() {
   const safeReturnTo = getSafeReturnPath(query.get('next'))
   const resolvedAuthRoute = resolveAuthRoute(pathname)
   const requestedPortal = query.get('portal')
+  const callbackHash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+  const callbackError = pathname === '/auth/callback'
+    ? query.get('error_description') ?? query.get('error') ?? callbackHash.get('error_description') ?? callbackHash.get('error')
+    : null
   const portal = resolvedAuthRoute?.kind === 'login' || resolvedAuthRoute?.kind === 'register'
     ? resolvedAuthRoute.portal
     : requestedPortal === 'driver' || requestedPortal === 'admin' || requestedPortal === 'passenger'
@@ -274,7 +276,15 @@ export default function AuthRouter() {
         const driverOnboardingReturn = requested?.startsWith('/driver/')
           && snapshot.roles.includes('passenger')
           && !snapshot.roles.includes('driver')
-        const fallbackPath = driverOnboardingReturn ? '/driver-application' : '/workspace'
+        const fallbackPath = driverOnboardingReturn
+          ? '/driver-application'
+          : requested
+            ? '/workspace'
+            : canAccessWorkspacePath(portalHome[portal], snapshot)
+              ? portalHome[portal]
+              : portal === 'driver' && snapshot.roles.includes('passenger')
+                ? '/driver-application'
+                : '/workspace'
         window.location.replace(allowedReturn && requested ? requested : fallbackPath)
         return
       }
@@ -283,6 +293,11 @@ export default function AuthRouter() {
     }
   }, [canOpenPortalAfterAuth, mode, pathname, portal, resolvedAuthRoute, safeReturnTo, snapshot, status])
 
+  if (callbackError && status !== 'authenticated') return <AccessMessage
+    title="Google sign-in did not finish"
+    detail={callbackError.replaceAll('+', ' ')}
+    action={<a className="button button-primary" href={`/${portal}/login`}>Return to {portal} sign-in <ArrowRight /></a>}
+  />
   if (mode === 'invalid' || status === 'error') return <AuthFailure />
   if (mode === 'preview') {
     if (resolvedAuthRoute) return <AuthScreen kind="preview" portal={portal} />
@@ -291,17 +306,17 @@ export default function AuthRouter() {
     return <App />
   }
 
-  if (status === 'loading') return <LoadingPage message="Checking account access" />
+  if (status === 'loading') return null
   if (resolvedAuthRoute) {
     return <AuthScreen kind={resolvedAuthRoute.kind as AuthScreenKind} returnTo={safeReturnTo} portal={portal} />
   }
   if (pathname === '/auth/callback') {
     return status === 'authenticated'
-      ? <LoadingPage message="Opening your workspace" />
+      ? null
       : <AccessMessage title="Check your email" detail="If your email address is confirmed, return here after opening the confirmation link and sign in." action={<a className="button button-primary" href="/login">Sign in <ArrowRight /></a>} />
   }
   if (status === 'unauthenticated' && (pathname === '/workspace' || pathname === '/accept-invitation' || pathname.startsWith('/passenger/')
-    || pathname.startsWith('/driver/') || pathname.startsWith('/admin/') || pathname === '/driver-application')) {
+    || pathname.startsWith('/driver/') || pathname.startsWith('/admin/') || pathname === '/driver-application' || pathname === '/driver-application-submitted')) {
     const requested = `${pathname}${window.location.search}`
     return <AuthScreen kind="login" returnTo={requested} portal={getPortalForWorkspacePath(pathname) ?? 'passenger'} />
   }
@@ -311,6 +326,9 @@ export default function AuthRouter() {
   if (pathname === '/accept-invitation') return <AcceptStaffInvitation />
   if (pathname === '/workspace') return <WorkspacePicker />
   if (pathname === '/driver-application') return <DriverApplication />
+  if (pathname === '/driver-application-submitted') {
+    return <DriverApplicationStatus applicationId={new URLSearchParams(window.location.search).get('application') ?? undefined} submitted />
+  }
 
   if (pathname.startsWith('/passenger/') || pathname.startsWith('/driver/') || pathname.startsWith('/admin/')) {
     if (!canAccessWorkspacePath(pathname, snapshot)) {

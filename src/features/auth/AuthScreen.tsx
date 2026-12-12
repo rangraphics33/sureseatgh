@@ -86,7 +86,7 @@ export default function AuthScreen({
         window.location.assign(getPostAuthPath(returnTo ?? null, snapshot, portal))
       } else if (kind === 'register') {
         const signupReturnTo = portal === 'driver' ? '/driver-application' : returnTo ?? null
-        const snapshot = await signUp(email, password, fullName, signupReturnTo)
+        const snapshot = await signUp(email, password, fullName, signupReturnTo, portal)
         if (snapshot) {
           window.location.assign(getPostAuthPath(signupReturnTo, snapshot, portal))
         } else {
@@ -95,7 +95,7 @@ export default function AuthScreen({
             : 'Account created. Check your email to confirm the address, then sign in.')
         }
       } else if (kind === 'forgot-password') {
-        await requestPasswordReset(email)
+        await requestPasswordReset(email, portal)
         setNotice('If an account exists for that email, a password reset link will be sent.')
       } else if (kind === 'reset-password') {
         if (password !== confirmPassword) {
@@ -119,8 +119,8 @@ export default function AuthScreen({
     try {
       const googleReturnTo = kind === 'register' && portal === 'driver'
         ? '/driver-application'
-        : returnTo ?? (portal === 'driver' ? '/driver/overview' : '/passenger/home')
-      await signInWithGoogle(googleReturnTo)
+        : returnTo ?? (portal === 'driver' ? '/driver/overview' : portal === 'admin' ? '/admin/overview' : '/passenger/home')
+      await signInWithGoogle(googleReturnTo, portal)
     } catch (signInError) {
       setError(signInError instanceof Error ? signInError.message : 'Could not sign in with Google.')
       setBusy(false)

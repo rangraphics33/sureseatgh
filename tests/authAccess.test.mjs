@@ -21,11 +21,19 @@ test('authentication mode is explicit and rejects unknown values', () => {
 test('workspace eligibility requires an approved driver application', () => {
   const passenger = { roles: ['passenger'], permissions: [], driverApplicationStatus: 'pending' }
   assert.deepEqual(getWorkspaceOptions(passenger), ['Passenger'])
-  assert.equal(canAccessWorkspacePath('/driver/overview', passenger), false)
+  assert.equal(canAccessWorkspacePath('/driver/overview', passenger), true)
   assert.deepEqual(
     getWorkspaceOptions({ roles: ['passenger', 'driver'], permissions: [], driverApplicationStatus: 'approved' }),
     ['Passenger', 'Driver'],
   )
+})
+
+test('pending applicants may preview only Driver overview while operational tools stay approval gated', () => {
+  const applicant = { roles: ['passenger'], permissions: [], driverApplicationStatus: 'pending' }
+  assert.equal(canAccessWorkspacePath('/driver/overview', applicant), true)
+  assert.equal(canAccessWorkspacePath('/driver/notifications', applicant), true)
+  assert.equal(canAccessWorkspacePath('/driver/boarding-gate', applicant), false)
+  assert.equal(canAccessWorkspacePath('/driver/assigned-trips', applicant), false)
 })
 
 test('portal auth routes are explicit and portal roles remain required', () => {

@@ -1,4 +1,4 @@
-import { ArrowRight, Clock3, MapPin, Moon, ShieldCheck, Sun, Ticket } from 'lucide-react'
+import { ArrowRight, BusFront, ClipboardPlus, Clock3, MapPin, Moon, ShieldCheck, Sun, Ticket, UserRound } from 'lucide-react'
 import heroVan from '../assets/a_realistic_high_resolution_png_cutout_of_the_sam.png'
 import type { Route } from '../data/routes'
 import { formatGhs, getRoutePricingStatus } from '../utils/pricing'
@@ -73,7 +73,14 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
               </a>
               <a className="landing-button landing-button-secondary" href="#routes">View routes</a>
             </div>
-            <p className="landing-account-links">Already have an account? <a href="/passenger/login">Passenger sign in</a><span>·</span><a href="/driver/login">Driver sign in</a><span>·</span><a href="/driver/register">Apply to drive</a></p>
+            <div className="landing-account-links">
+              <span className="landing-account-label">Already have an account?</span>
+              <div className="landing-account-actions">
+                <a href="/passenger/login"><UserRound strokeWidth={1.6} />Passenger sign in</a>
+                <a href="/driver/login"><BusFront strokeWidth={1.6} />Driver sign in</a>
+                <a href="/driver/register"><ClipboardPlus strokeWidth={1.6} />Apply to drive</a>
+              </div>
+            </div>
           </div>
           <div className="landing-hero-art" aria-label="SureSeat commuter van on a route">
             <div className="landing-art-glow" />
@@ -143,7 +150,7 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
 
       <section className="landing-section landing-about" id="about">
         <div className="landing-section-heading"><p className="landing-section-eyebrow">ABOUT SURESEAT GHANA</p><h2>Built around the journeys you make every day.</h2><p>SureSeat helps passengers plan shared transport journeys and gives drivers and operations teams the tools to keep each trip organized.</p></div>
-        <div className="landing-about-points"><article><strong>For passengers</strong><p>Choose a route and stops, reserve a seat, and keep your trip details together.</p></article><article><strong>For drivers</strong><p>Access assigned journeys and passenger boarding details after approval.</p></article><article><strong>For operators</strong><p>Manage routes, departures, vehicles and the teams supporting each journey.</p></article></div>
+        <div className="landing-about-points"><article><strong>For passengers</strong><p>Choose a route and stops, reserve a seat, and keep your trip details together.</p></article><article><strong>For drivers</strong><p>Access assigned journeys and passenger boarding details after approval.</p></article></div>
       </section>
 
       <section className="landing-cta">

@@ -20,6 +20,8 @@ The Supabase helper is lazy. It reports a clear configuration error from `getSup
 
 `netlify.toml` sets the Vite build command, publishes `dist`, and rewrites client-side routes to `index.html` so direct navigation and refreshes work. Netlify uses Node.js 22.
 
+The frontend builds its Auth callback and password reset links from the origin currently open in the browser. `VITE_APP_ORIGIN` is an optional origin validation/canonical hint; it must be the exact site origin on the Netlify production deploy. Localhost and `127.0.0.1` always keep their own origin, and Netlify deploy previews use their preview hostname. Keep `.env.local` ignored and use the local Vite origin (`http://localhost:8080` by default in this project).
+
 Set frontend variables in Netlify's site environment settings for each deploy context. Preview deployments can retain `VITE_AUTH_MODE=preview` and `VITE_DATA_MODE=preview`. A Supabase-connected staging deployment requires `VITE_AUTH_MODE=supabase`, the project URL, and its publishable key after the database migrations and Auth URL configuration are ready. These `VITE_` values are public; never add service-role or Resend credentials to Netlify frontend variables. Set `APP_BASE_URL`, `RESEND_FROM_EMAIL`, and `RESEND_API_KEY` as Supabase Edge Function secrets instead.
 
 ## Apply locally
@@ -44,7 +46,9 @@ npx supabase test db
 
 ## Dashboard configuration still required
 
-- **Authentication → URL Configuration:** set the production Site URL and allow only the application's required local/staging/production redirect URLs.
+- **Authentication → URL Configuration:** set Site URL to the exact production site origin. Add the exact callback and password reset URLs to Additional Redirect URLs for production, staging, and local development. For the default local Vite server, allow `http://localhost:8080/auth/callback`, `http://localhost:8080/reset-password`, and the matching `http://127.0.0.1:8080` URLs. If using a different local port (for example, 5176), add those exact origins and paths as well. A redirect rejected by Supabase is commonly redirected to the configured Site URL, which can make local OAuth appear to jump to production.
+- **Authentication → Providers → Google:** use the OAuth callback URI shown by the Supabase project (typically `https://<project-ref>.supabase.co/auth/v1/callback`) in Google Cloud's Authorized redirect URIs. This provider callback remains the Supabase endpoint; localhost and application URLs belong in Supabase's Additional Redirect URLs.
+- **Netlify environment:** set `VITE_APP_ORIGIN` to the production site's exact origin and set the intended `VITE_AUTH_MODE`, Supabase URL, and publishable key for each deploy context. `.env.local` is ignored by Git and only configures the developer's machine.
 - **Authentication → Providers:** configure the intended sign-in provider(s), email delivery, confirmation and password rules. Use a production email provider before sending invitations or verification links.
 - **Authentication → Security:** configure rate limits, CAPTCHA/bot protection as appropriate, session policies, and password protections.
 - **Storage:** verify `identity-documents`, `driver-documents`, and `profile-photos` are private and that the migration's policies are present. Do not enable public access or create public URLs for identity/driver documents.

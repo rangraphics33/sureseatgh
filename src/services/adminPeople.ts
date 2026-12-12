@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { buildAuthRedirectUrl } from './authRedirect.ts'
 
 export type AdminPersonRole = 'passenger' | 'driver' | 'staff'
 export interface AdminPersonDetail {
@@ -99,7 +100,7 @@ export const adminPeopleService = {
 
   async sendPasswordReset(email: string) {
     const { error } = await getSupabaseClient().auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-      redirectTo: `${window.location.origin}/reset-password`,
+      redirectTo: buildAuthRedirectUrl('/reset-password', { portal: 'admin' }),
     })
     throwOnError(error, 'Could not send the password reset email')
   },

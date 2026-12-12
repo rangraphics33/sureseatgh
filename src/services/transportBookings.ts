@@ -30,6 +30,7 @@ interface BookingRow {
   hold_expires_at: string
   total_count?: number
   journey_status?: BookingRecord['journeyStatus']
+  subscription_id?: string | null
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
@@ -59,11 +60,21 @@ function toBookingRecord(row: BookingRow, journeyStatus = row.journey_status): B
     driver: row.driver,
     totalFare: Number(row.fare),
     journeyStatus: journeyStatus ?? 'not_boarded',
+    subscriptionId: row.subscription_id,
     createdAt: row.created_at,
   }
 }
 
 export const transportBookingService = {
+  async getBoardingToken(bookingId: string): Promise<string> {
+    const { data, error } = await getSupabaseClient().rpc('get_my_transport_boarding_token', {
+      p_booking_id: bookingId,
+    })
+    throwOnError(error, 'Could not load boarding pass')
+    if (typeof data !== 'string' || !data) throw new Error('No boarding token was returned.')
+    return data
+  },
+
   async search(request: RideSearchRequest): Promise<PreviewRide[]> {
     const { data, error } = await getSupabaseClient().rpc('search_available_transport_departures', {
       p_route_id: request.routeId,
@@ -97,6 +108,20 @@ export const transportBookingService = {
     return toBookingRecord(row)
   },
 
+  async createSubscriptionBooking(request: CreateBookingRequest, subscriptionId: string): Promise<BookingRecord> {
+    const { data, error } = await getSupabaseClient().rpc('create_subscription_transport_booking', {
+      p_idempotency_key: request.idempotencyKey,
+      p_departure_id: request.rideId,
+      p_pickup_stop_index: request.pickupIndex,
+      p_dropoff_stop_index: request.dropoffIndex,
+      p_subscription_id: subscriptionId,
+    })
+    throwOnError(error, 'Could not reserve subscription journey')
+    const row = Array.isArray(data) ? data[0] as BookingRow | undefined : data as BookingRow | null
+    if (!row?.booking_id) throw new Error('Could not confirm subscription booking: the database returned no booking.')
+    return toBookingRecord(row)
+  },
+
   async listMine(page = 1, pageSize = 20): Promise<PaginatedResult<BookingRecord>> {
     const client = getSupabaseClient()
     const { data, error } = await client.rpc('list_my_transport_bookings', {
@@ -110,11 +135,13 @@ export const transportBookingService = {
     if (rows.length) {
       const { data: statusRows, error: statusError } = await client
         .from('transport_bookings')
-        .select('id,journey_status')
+        .select('id,journey_status,subscription_id')
         .in('id', rows.map((row) => row.booking_id))
       throwOnError(statusError, 'Could not load journey statuses')
       for (const statusRow of statusRows ?? []) {
         journeyStatuses.set(statusRow.id, statusRow.journey_status as BookingRecord['journeyStatus'])
+        const item = rows.find((row) => row.booking_id === statusRow.id)
+        if (item) item.subscription_id = statusRow.subscription_id
       }
     }
     return {

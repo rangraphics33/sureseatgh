@@ -37,5 +37,5 @@ test('passenger availability returns the assigned driver name for a matching sch
   assert.match(migration, /d\.route_id = p_route_id[\s\S]*?d\.travel_date = p_travel_date[\s\S]*?capacity\.available_seats > 0/)
   assert.match(bookingService, /driver: row\.driver/)
   assert.match(migration, /list_my_transport_bookings[\s\S]*?coalesce\(driver_profile\.full_name, 'Assigned driver'\)/)
-  assert.match(app, /bookingWithDriver = authMode === 'supabase' \? \{ \.\.\.booking, driver: pendingRide\.driver \}/)
+  assert.match(app, /bookingWithDriver = authMode === 'supabase' \? \{ \.\.\.booking, driver: pendingRide\.driver, coveredBySubscription: useSubscriptionEntitlement \}/)
 })

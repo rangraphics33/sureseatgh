@@ -5,6 +5,7 @@ import test from 'node:test'
 const dashboard = readFileSync(new URL('../src/services/adminDashboard.ts', import.meta.url), 'utf8')
 const view = readFileSync(new URL('../src/features/admin/AdminDashboard.tsx', import.meta.url), 'utf8')
 const migration = readFileSync(new URL('../supabase/migrations/20261112170000_admin_transport_payment_dashboard.sql', import.meta.url), 'utf8')
+const subscriptionMigration = readFileSync(new URL('../supabase/migrations/20261211150000_transport_subscriptions.sql', import.meta.url), 'utf8')
 const subscriptionScreen = readFileSync(new URL('../src/features/subscriptions/SubscriptionScreen.tsx', import.meta.url), 'utf8')
 
 test('admin dashboard reads booking and active-trip counts from existing transport tables', () => {
@@ -22,9 +23,11 @@ test('payment dashboard exposes only authorized aggregate counts', () => {
   assert.doesNotMatch(migration, /provider_reference|authorization_url|passenger_user_id/i)
 })
 
-test('subscriptions stay clearly disconnected until a subscription backend exists', () => {
-  assert.match(dashboard, /label: 'Subscriptions'[\s\S]*?status: 'not_connected'/)
-  assert.match(dashboard, /Subscription records and server-side subscription payments are not defined/)
-  assert.match(subscriptionScreen, /!isPreviewMode[\s\S]*?live subscription and verified payment services are not connected/)
-  assert.match(subscriptionScreen, /Subscription activation unavailable/)
+test('subscription metrics use an authorized aggregate RPC and live purchases use Paystack', () => {
+  assert.match(dashboard, /rpc\('admin_transport_subscription_dashboard_summary'\)/)
+  assert.match(subscriptionMigration, /current_user_has_permission\('subscriptions\.read'\)/)
+  assert.match(subscriptionMigration, /grant execute on function public\.admin_transport_subscription_dashboard_summary\(\) to authenticated/)
+  assert.match(subscriptionScreen, /transportSubscriptionService\.createHold/)
+  assert.match(subscriptionScreen, /transportSubscriptionService\.initialize/)
+  assert.doesNotMatch(subscriptionScreen, /Subscription activation unavailable/)
 })

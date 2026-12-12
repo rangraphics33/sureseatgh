@@ -1,6 +1,8 @@
 import type { Session, User } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabaseClient.ts'
 import type { SureSeatRole } from '../features/auth/access.ts'
+import { buildAuthRedirectUrl } from './authRedirect.ts'
+import type { AuthPortal } from './authRedirect.ts'
 
 export type VerificationStatus = 'pending' | 'approved' | 'rejected'
 
@@ -36,6 +38,18 @@ export interface DriverApplicationDocument {
   createdAt: string
 }
 
+export interface DriverApplicationSummary {
+  id: string
+  status: VerificationStatus
+  vehicleType: string
+  vehicleRegistrationNumber: string
+  seatingCapacity: number
+  submittedAt: string
+  rejectionReason: string | null
+  preferredRoutes: { id: string; name: string; via: string }[]
+  submittedDocuments: DriverDocumentType[]
+}
+
 export interface PendingDriverApplication {
   id: string
   userId: string
@@ -53,12 +67,15 @@ export interface PendingDriverApplication {
 export interface DriverApplicationReviewResult {
   auditVerified: boolean
   auditError?: string
+  emailSent: boolean
+  emailError?: string
 }
 
 export interface AuthProfile {
   id: string
   full_name: string | null
   phone: string | null
+  avatar_path: string | null
   account_status: 'active' | 'restricted'
   verification_deadline_at: string
   identity_verified_at: string | null
@@ -132,16 +149,71 @@ export const sureSeatAuth = {
       .eq('id', data.user.id)
     throwOnSupabaseError(updateError, 'Could not save your profile')
   },
-  async signUp(email: string, password: string, fullName: string, returnTo?: string | null) {
-    const safeReturnTo = returnTo?.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\')
-      ? returnTo
-      : null
+
+  async updateOwnProfilePhoto(file: File): Promise<boolean> {
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+    if (!allowedTypes.has(file.type)) throw new Error('Upload a JPG, PNG, or WebP image.')
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) throw new Error('Profile photos must be 5 MB or smaller.')
+    const client = getSupabaseClient()
+    const { data: userData, error: userError } = await client.auth.getUser()
+    throwOnSupabaseError(userError, 'Could not validate the current account')
+    const user = userData.user
+    if (!user) throw new Error('Sign in before updating your profile photo.')
+
+    const { data: profile, error: profileError } = await client.from('profiles')
+      .select('avatar_path')
+      .eq('id', user.id)
+      .maybeSingle()
+    throwOnSupabaseError(profileError, 'Could not load the current profile photo')
+    const previousPath = (profile as { avatar_path: string | null } | null)?.avatar_path ?? null
+    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/png' ? 'png' : 'webp'
+    const objectPath = `${user.id}/avatar-${crypto.randomUUID()}.${extension}`
+    const { error: uploadError } = await client.storage.from('profile-photos').upload(objectPath, file, {
+      contentType: file.type,
+      upsert: false,
+    })
+    throwOnSupabaseError(uploadError, 'Could not upload the profile photo')
+
+    const { error: updateError } = await client.from('profiles')
+      .update({ avatar_path: objectPath })
+      .eq('id', user.id)
+    if (updateError) {
+      const { error: cleanupError } = await client.storage.from('profile-photos').remove([objectPath])
+      if (cleanupError) throw new Error(`Could not save the photo path: ${updateError.message}. The new private image could not be removed: ${cleanupError.message}`)
+      throw new Error(`Could not save the photo path: ${updateError.message}`)
+    }
+
+    if (previousPath && previousPath.startsWith(`${user.id}/`) && previousPath !== objectPath) {
+      const { error: removeError } = await client.storage.from('profile-photos').remove([previousPath])
+      return !removeError
+    }
+    return true
+  },
+
+  async getOwnProfilePhotoUrl(): Promise<string | null> {
+    const client = getSupabaseClient()
+    const { data: userData, error: userError } = await client.auth.getUser()
+    throwOnSupabaseError(userError, 'Could not validate the current account')
+    if (!userData.user) return null
+    const { data: profile, error: profileError } = await client.from('profiles')
+      .select('avatar_path')
+      .eq('id', userData.user.id)
+      .maybeSingle()
+    throwOnSupabaseError(profileError, 'Could not load the current profile photo')
+    const path = (profile as { avatar_path: string | null } | null)?.avatar_path
+    if (!path) return null
+    if (!path.startsWith(`${userData.user.id}/`)) throw new Error('The saved profile photo is outside your private account folder.')
+    const { data, error } = await client.storage.from('profile-photos').createSignedUrl(path, 15 * 60)
+    throwOnSupabaseError(error, 'Could not display the private profile photo')
+    return data?.signedUrl ?? null
+  },
+  async signUp(email: string, password: string, fullName: string, returnTo?: string | null, portal: AuthPortal = 'passenger') {
     const { data, error } = await getSupabaseClient().auth.signUp({
       email: email.trim().toLowerCase(),
       password,
       options: {
         data: { full_name: fullName.trim() },
-        emailRedirectTo: `${window.location.origin}/auth/callback${safeReturnTo ? `?next=${encodeURIComponent(safeReturnTo)}` : ''}`,
+        emailRedirectTo: buildAuthRedirectUrl('/auth/callback', { returnTo, portal }),
       },
     })
     throwOnSupabaseError(error, 'Could not create the account')
@@ -157,11 +229,8 @@ export const sureSeatAuth = {
     return data
   },
 
-  async signInWithGoogle(returnTo?: string | null) {
-    const safeReturnTo = returnTo?.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\')
-      ? returnTo
-      : null
-    const redirectTo = `${window.location.origin}/auth/callback${safeReturnTo ? `?next=${encodeURIComponent(safeReturnTo)}` : ''}`
+  async signInWithGoogle(returnTo?: string | null, portal: AuthPortal = 'passenger') {
+    const redirectTo = buildAuthRedirectUrl('/auth/callback', { returnTo, portal })
     const { error } = await getSupabaseClient().auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo },
@@ -174,10 +243,10 @@ export const sureSeatAuth = {
     throwOnSupabaseError(error, 'Could not sign out')
   },
 
-  async requestPasswordReset(email: string) {
+  async requestPasswordReset(email: string, portal: AuthPortal = 'passenger') {
     const { error } = await getSupabaseClient().auth.resetPasswordForEmail(
       email.trim().toLowerCase(),
-      { redirectTo: `${window.location.origin}/reset-password` },
+      { redirectTo: buildAuthRedirectUrl('/reset-password', { portal }) },
     )
     throwOnSupabaseError(error, 'Could not request a password reset')
   },
@@ -348,7 +417,7 @@ export const sureSeatAuth = {
 
     const [profileResult, rolesResult] = await Promise.all([
       client.from('profiles')
-        .select('id, full_name, phone, account_status, verification_deadline_at, identity_verified_at')
+        .select('id, full_name, phone, avatar_path, account_status, verification_deadline_at, identity_verified_at')
         .eq('id', user.id)
         .maybeSingle(),
       client.from('user_roles')
@@ -423,7 +492,7 @@ export const sureSeatAuth = {
     }
   },
 
-  async submitDriverApplication(input: DriverApplicationInput) {
+  async submitDriverApplication(input: DriverApplicationInput): Promise<string> {
     const client = getSupabaseClient()
     const { data: userData, error: userError } = await client.auth.getUser()
     throwOnSupabaseError(userError, 'Could not validate the current account')
@@ -469,29 +538,48 @@ export const sureSeatAuth = {
     throwOnSupabaseError(applicationError, 'Could not create the Driver application')
     if (!application?.id) throw new Error('The Driver application was created without an ID.')
 
-    for (const type of driverDocumentTypes) {
-      const file = input.documents[type]
-      const extension = file.type === 'application/pdf' ? 'pdf'
-        : file.type === 'image/png' ? 'png'
-          : file.type === 'image/webp' ? 'webp' : 'jpg'
-      const path = `${user.id}/${application.id}/${type}-${crypto.randomUUID()}.${extension}`
-      const { error: uploadError } = await client.storage.from('driver-documents')
-        .upload(path, file, { contentType: file.type, upsert: false })
-      throwOnSupabaseError(uploadError, `Could not upload ${type.replaceAll('_', ' ')}`)
+    try {
+      for (const type of driverDocumentTypes) {
+        const file = input.documents[type]
+        const extension = file.type === 'application/pdf' ? 'pdf'
+          : file.type === 'image/png' ? 'png'
+            : file.type === 'image/webp' ? 'webp' : 'jpg'
+        const path = `${user.id}/${application.id}/${type}-${crypto.randomUUID()}.${extension}`
+        const { error: uploadError } = await client.storage.from('driver-documents')
+          .upload(path, file, { contentType: file.type, upsert: false })
+        throwOnSupabaseError(uploadError, `Could not upload ${type.replaceAll('_', ' ')}`)
 
-      const { error: documentError } = await client.from('driver_application_documents').insert({
-        application_id: application.id,
-        user_id: user.id,
-        document_type: type,
-        object_path: path,
+        const { error: documentError } = await client.from('driver_application_documents').insert({
+          application_id: application.id,
+          user_id: user.id,
+          document_type: type,
+          object_path: path,
+        })
+        throwOnSupabaseError(documentError, `Could not save ${type.replaceAll('_', ' ')} reference`)
+      }
+
+      const { error: preferencesError } = await client.rpc('set_my_transport_route_preferences', {
+        p_route_ids: input.routeIds,
       })
-      throwOnSupabaseError(documentError, `Could not save ${type.replaceAll('_', ' ')} reference`)
+      throwOnSupabaseError(preferencesError, 'Could not save preferred routes')
+    } catch (submissionError) {
+      const originalMessage = submissionError instanceof Error ? submissionError.message : 'The application could not be completed.'
+      const { data: removedPaths, error: cleanupError } = await client.rpc('discard_my_pending_driver_application', {
+        p_application_id: application.id,
+      })
+      if (cleanupError) {
+        throw new Error(`${originalMessage} The partial application could not be cleared for retry: ${cleanupError.message}`)
+      }
+      const paths = (removedPaths ?? []) as string[]
+      if (paths.length) {
+        const { error: storageCleanupError } = await client.storage.from('driver-documents').remove(paths)
+        if (storageCleanupError) {
+          throw new Error(`${originalMessage} The application was cleared, but some private uploaded files could not be removed: ${storageCleanupError.message}`)
+        }
+      }
+      throw new Error(`${originalMessage} The incomplete application was cleared so you can retry.`)
     }
-
-    const { error: preferencesError } = await client.rpc('set_my_transport_route_preferences', {
-      p_route_ids: input.routeIds,
-    })
-    throwOnSupabaseError(preferencesError, 'Could not save preferred routes')
+    return application.id
   },
 
   async listPendingDriverApplications(): Promise<PendingDriverApplication[]> {
@@ -550,6 +638,48 @@ export const sureSeatAuth = {
     }))
   },
 
+  async getOwnDriverApplicationSummary(applicationId?: string): Promise<DriverApplicationSummary | null> {
+    const client = getSupabaseClient()
+    const { data: userData, error: userError } = await client.auth.getUser()
+    throwOnSupabaseError(userError, 'Could not validate the current account')
+    if (!userData.user) throw new Error('Sign in to view your Driver application.')
+    let query = client.from('driver_applications')
+      .select('id,status,vehicle_type,vehicle_registration_number,seating_capacity,created_at,rejection_reason')
+      .eq('user_id', userData.user.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+    if (applicationId) query = client.from('driver_applications')
+      .select('id,status,vehicle_type,vehicle_registration_number,seating_capacity,created_at,rejection_reason')
+      .eq('user_id', userData.user.id)
+      .eq('id', applicationId)
+      .limit(1)
+    const { data, error } = await query
+    throwOnSupabaseError(error, 'Could not load your Driver application')
+    const application = data?.[0]
+    if (!application || !['pending', 'approved', 'rejected'].includes(application.status)) return null
+    const [routeResult, documentResult] = await Promise.all([
+      client.rpc('list_my_transport_route_preferences'),
+      client.from('driver_application_documents').select('document_type')
+        .eq('application_id', application.id).eq('user_id', userData.user.id),
+    ])
+    throwOnSupabaseError(routeResult.error, 'Could not load your selected working route')
+    throwOnSupabaseError(documentResult.error, 'Could not load your submitted document status')
+    return {
+      id: application.id,
+      status: application.status as VerificationStatus,
+      vehicleType: application.vehicle_type,
+      vehicleRegistrationNumber: application.vehicle_registration_number,
+      seatingCapacity: application.seating_capacity,
+      submittedAt: application.created_at,
+      rejectionReason: application.rejection_reason,
+      preferredRoutes: ((routeResult.data ?? []) as { route_id: string; route_name: string; via: string }[])
+        .map((route) => ({ id: route.route_id, name: route.route_name, via: route.via })),
+      submittedDocuments: [...new Set((documentResult.data ?? [])
+        .map((row) => row.document_type as DriverDocumentType)
+        .filter((type) => driverDocumentTypes.includes(type)))],
+    }
+  },
+
   async createDriverApplicationDocumentUrl(
     applicationId: string,
     documentType: DriverDocumentType,
@@ -591,6 +721,7 @@ export const sureSeatAuth = {
   async reviewDriverApplication(
     applicationId: string,
     approved: boolean,
+    rejectionReason?: string,
   ): Promise<DriverApplicationReviewResult> {
     const client = getSupabaseClient()
     await assertDriverReviewPermission(client)
@@ -622,11 +753,24 @@ export const sureSeatAuth = {
       throw new Error('The application is missing at least one of the five required Driver documents.')
     }
 
-    const { error } = await client.rpc('review_driver_application', {
+    const { error } = await client.rpc('review_driver_application_with_reason', {
       p_application_id: applicationId,
       p_approved: approved,
+      p_rejection_reason: approved ? null : rejectionReason?.trim() ?? null,
     })
     throwOnSupabaseError(error, `Could not ${approved ? 'approve' : 'reject'} the Driver application`)
+
+    let emailSent = false
+    let emailError: string | undefined
+    try {
+      const { data: emailResult, error: emailFunctionError } = await client.functions.invoke<{ error?: string }>(
+        'send-driver-application-review-email', { body: { applicationId } },
+      )
+      emailSent = !emailFunctionError && !emailResult?.error
+      if (!emailSent) emailError = emailResult?.error || emailFunctionError?.message || 'Email delivery could not be confirmed.'
+    } catch (emailFailure) {
+      emailError = emailFailure instanceof Error ? emailFailure.message : 'Email delivery could not be confirmed.'
+    }
 
     const expectedAction = approved ? 'driver_application.approved' : 'driver_application.rejected'
     const { data: auditEntry, error: auditError } = await client.from('audit_logs')
@@ -641,14 +785,18 @@ export const sureSeatAuth = {
       return {
         auditVerified: false,
         auditError: `Review completed, but its audit record could not be verified: ${auditError.message}`,
+        emailSent,
+        emailError,
       }
     }
     if (!auditEntry) {
       return {
         auditVerified: false,
         auditError: 'Review completed, but the expected audit record was not found. Contact a platform administrator.',
+        emailSent,
+        emailError,
       }
     }
-    return { auditVerified: true }
+    return { auditVerified: true, emailSent, emailError }
   },
 }

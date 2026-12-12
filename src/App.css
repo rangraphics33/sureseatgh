@@ -182,3 +182,282 @@
     border-right-color: var(--border);
   }
 }
+.boarding-pass {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  margin-top: 1rem;
+  border: 1px solid #dce5ef;
+  background: #f8fbff;
+}
+
+.boarding-pass h3,
+.boarding-verification h3 {
+  margin: 0 0 .35rem;
+}
+
+.boarding-token {
+  display: inline-block;
+  overflow-wrap: anywhere;
+  padding: .55rem .7rem;
+  border-radius: .5rem;
+  background: #eaf1f8;
+  color: #10243a;
+  font-size: .95rem;
+  letter-spacing: .04em;
+}
+
+.boarding-qr {
+  width: min(12rem, 36vw);
+  height: auto;
+  padding: .35rem;
+  border-radius: .65rem;
+  background: #fff;
+}
+
+.driver-boarding-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.boarding-scanner {
+  display: grid;
+  gap: .75rem;
+  justify-items: start;
+}
+
+.boarding-camera {
+  width: min(100%, 26rem);
+  aspect-ratio: 4 / 3;
+  border-radius: .75rem;
+  background: #101820;
+  object-fit: cover;
+}
+
+.boarding-verification {
+  padding: 1rem;
+  border: 1px solid #dce5ef;
+  border-radius: .75rem;
+}
+
+.boarding-verification.is-eligible {
+  border-color: #75c69a;
+  background: #f0fbf4;
+}
+
+.boarding-verification.is-ineligible {
+  border-color: #e7a6a6;
+  background: #fff7f7;
+}
+
+.boarding-verification dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem 1rem;
+  margin: .75rem 0 1rem;
+}
+
+.boarding-verification dl div {
+  min-width: 0;
+}
+
+.boarding-verification dt {
+  color: #5d6b7b;
+  font-size: .75rem;
+}
+
+.boarding-verification dd {
+  margin: .15rem 0 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+
+@media (max-width: 640px) {
+  .boarding-pass {
+    align-items: flex-start;
+    flex-direction: column-reverse;
+  }
+
+  .boarding-qr {
+    width: 10rem;
+  }
+
+  .boarding-verification dl {
+    grid-template-columns: 1fr;
+  }
+}
+
+.support-history {
+  margin-top: 1rem;
+}
+
+.support-history article {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: .85rem 0;
+  border-top: 1px solid #e4eaf0;
+}
+
+.support-history article div {
+  display: grid;
+  gap: .25rem;
+}
+
+.support-history article small {
+  color: #5d6b7b;
+}
+
+.support-history code {
+  white-space: nowrap;
+}
+
+.support-thread-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+}
+
+.support-thread-top > div {
+  flex: 1 1 12rem;
+}
+
+.support-conversation {
+  display: grid;
+  gap: .75rem;
+  width: 100%;
+  margin-top: .75rem;
+}
+
+.support-message {
+  padding: .75rem .9rem;
+  border-radius: .75rem;
+  background: #f2f5f8;
+}
+
+.support-message.from-support {
+  background: #edf6ff;
+}
+
+.support-message small {
+  color: #5d6b7b;
+}
+
+.support-message p {
+  margin: .45rem 0 0;
+  white-space: pre-wrap;
+}
+
+.support-request-message {
+  padding: .75rem .9rem;
+  border-left: 3px solid #d5a233;
+  background: #faf8f2;
+  white-space: pre-wrap;
+}
+
+.admin-support-layout {
+  display: grid;
+  grid-template-columns: minmax(16rem, .8fr) minmax(0, 1.4fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.admin-support-item {
+  display: grid;
+  gap: .4rem;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-support-item > span {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-weight: 650;
+}
+
+.admin-support-item small {
+  color: #5d6b7b;
+}
+
+.admin-support-item.is-selected {
+  border-color: #d5a233;
+}
+
+.admin-support-detail {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.admin-support-detail .panel-heading {
+  align-items: end;
+}
+
+@media (max-width: 760px) {
+  .admin-support-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.profile-photo { object-fit: cover; }
+.profile-photo-control { max-width: 28rem; margin: 0 0 1.25rem; }
+.profile-photo-control input[type=file] { margin-top: .45rem; }
+.booking-payment-summary { width: min(560px, calc(100vw - 28px)); max-height: min(90vh, 820px); overflow: auto; }
+.booking-summary-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
+.booking-summary-details > div { display: grid; gap: 4px; padding: 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.booking-summary-details dt { color: var(--muted); font-size: 11px; }
+.booking-summary-details dd { margin: 0; font-weight: 650; font-size: 13px; }
+.booking-summary-details .booking-summary-total { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; background: var(--green-soft); }
+.booking-summary-total dd { font-size: 18px; }
+.booking-terms-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.driver-application-status-content { max-width: 760px; }
+.driver-application-status-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; background: var(--green-soft); color: var(--green); }
+.driver-application-status-icon svg { width: 28px; height: 28px; }
+.driver-application-status-icon.pending { background: #fff7e5; color: #93620b; }
+.driver-application-status-icon.rejected { background: #fff0ee; color: #a3362d; }
+.driver-application-summary { margin-top: 24px; padding: 22px; }
+.driver-application-summary .profile-details { margin: 18px 0; }
+.driver-application-summary dt { color: var(--muted); font-size: 11px; }
+.driver-application-summary dd { margin: 4px 0 0; font-weight: 650; }
+.driver-application-doc-heading { margin: 14px 0 10px; font-size: 14px; }
+.driver-application-documents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.driver-application-documents > span { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; text-transform: capitalize; font-size: 12px; }
+.driver-application-documents svg { width: 16px; height: 16px; }
+.driver-application-documents .document-received { color: var(--green); }
+.driver-application-documents .document-missing { color: var(--muted); }
+.driver-approval-note { margin: 16px 0; }
+.driver-status-actions { margin-top: 20px; }
+.pending-driver-banner { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; border-color: #e8cd92; background: var(--surface-soft); }
+.pending-driver-banner-icon { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 auto; border-radius: 13px; background: #fff2d2; color: #80570b; }
+.pending-driver-banner h2, .pending-driver-banner p { margin: 0; }
+.pending-driver-banner p { margin-top: 6px; color: var(--muted); line-height: 1.6; }
+.pending-driver-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+.pending-driver-details-grid .panel-heading h2 { display: flex; align-items: center; gap: 8px; }
+.pending-driver-details-grid .panel-heading h2 svg { width: 17px; height: 17px; }
+.driver-approval-steps { display: grid; gap: 12px; padding: 0; list-style: none; }
+.driver-approval-steps li { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.driver-approval-steps li.complete { color: var(--green); }
+.driver-approval-steps li.current { color: var(--text); font-weight: 650; }
+.driver-approval-steps svg { width: 18px; height: 18px; }
+.pending-driver-notifications { display: flex; align-items: center; gap: 13px; margin: 14px 0; }
+.pending-driver-notifications > svg { flex: 0 0 auto; color: var(--green); }
+.pending-driver-notifications > div { flex: 1; }
+.pending-driver-notifications p { margin: 4px 0 0; }
+.boarding-progress-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); }
+.boarding-progress-summary > div { display: grid; gap: 4px; }
+.boarding-progress-summary strong { font-size: 20px; }
+.boarding-progress-summary small { color: var(--muted); }
+.boarding-progress-summary progress { width: 100%; grid-column: 1 / -1; accent-color: var(--green); }
+@media (max-width: 600px) {
+  .booking-summary-details, .driver-application-documents, .pending-driver-details-grid { grid-template-columns: 1fr; }
+  .booking-summary-details .booking-summary-total { grid-column: auto; }
+  .pending-driver-notifications { align-items: flex-start; flex-wrap: wrap; }
+  .pending-driver-notifications > div { min-width: calc(100% - 45px); }
+  .pending-driver-notifications .button { width: 100%; }
+}

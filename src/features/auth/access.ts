@@ -34,6 +34,7 @@ const staffPermissionsByAdminPath: Record<string, readonly string[]> = {
   '/admin/payments': ['subscriptions.read', 'subscriptions.manage'],
   '/admin/reports-analytics': ['reports.read'],
   '/admin/notifications': ['support.manage'],
+  '/admin/support-requests': ['support.manage'],
   '/admin/staff-access': [],
 }
 
@@ -97,6 +98,8 @@ export function canAccessWorkspacePath(pathname: string, access: AccessContext):
   const workspace = pathname.split('/').filter(Boolean)[0]?.toLowerCase()
   if (workspace === 'passenger') return access.roles.includes('passenger')
   if (workspace === 'driver') {
+    if (access.driverApplicationStatus === 'pending'
+      && ['/driver/overview', '/driver/notifications'].includes(pathname)) return true
     return access.roles.includes('driver') && access.driverApplicationStatus === 'approved'
   }
   if (workspace !== 'admin') return true
@@ -119,6 +122,14 @@ export function isAccountRestricted(profile: AccessProfile, now = Date.now()): b
 }
 
 export function getSafeReturnPath(value: string | null): string | null {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null
-  return value
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\u0000-\u001f]/.test(value)) return null
+  try {
+    const parsed = new URL(value, 'https://sureseat.invalid')
+    if (parsed.origin !== 'https://sureseat.invalid') return null
+    const pathAllowed = ['/workspace', '/driver-application', '/driver-application-submitted', '/accept-invitation'].includes(parsed.pathname)
+      || ['/passenger/', '/driver/', '/admin/'].some((prefix) => parsed.pathname.startsWith(prefix))
+    return pathAllowed ? `${parsed.pathname}${parsed.search}${parsed.hash}` : null
+  } catch {
+    return null
+  }
 }

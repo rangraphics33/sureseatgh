@@ -47,6 +47,7 @@ export interface BookingRecord {
   driver: string
   totalFare: number
   journeyStatus?: 'not_boarded' | 'boarded' | 'completion_requested' | 'completed'
+  subscriptionId?: string | null
   createdAt: string
 }
 

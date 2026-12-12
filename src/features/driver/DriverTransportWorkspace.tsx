@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Bus, CalendarDays, Check, CheckCircle2, FileCheck2, Navigation, RotateCcw, Ticket, UserRound } from 'lucide-react'
 import { SectionSkeleton } from '../../components/Skeleton'
 import { transportDriverService } from '../../services/transportDriver.ts'
-import type { DriverDeparture, DriverManifestEntry } from '../../services/transportDriver.ts'
+import type { BoardingVerification, DriverDeparture, DriverManifestEntry } from '../../services/transportDriver.ts'
 import DriverAvailability from './DriverAvailability.tsx'
 
-export type DriverSection = 'Overview' | 'Assigned Trips' | 'Passenger Manifest' | 'Active Trip'
+export type DriverSection = 'Overview' | 'Assigned Trips' | 'Passenger Manifest' | 'Active Trip' | 'Boarding Gate'
 
 function formatDateTime(date: string, time: string) {
   const hour = Number(time.slice(0, 2))
@@ -23,7 +23,8 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
   const [departures, setDepartures] = useState<DriverDeparture[]>([])
   const [selectedDepartureId, setSelectedDepartureId] = useState('')
   const [manifest, setManifest] = useState<DriverManifestEntry[]>([])
-  const [bookingCode, setBookingCode] = useState('')
+  const [boardingToken, setBoardingToken] = useState('')
+  const [verifiedPassenger, setVerifiedPassenger] = useState<BoardingVerification | null>(null)
   const [loading, setLoading] = useState(true)
   const [manifestLoading, setManifestLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -100,12 +101,30 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
     }
   }
 
-  async function verifyCode() {
-    if (!selectedDeparture || !bookingCode.trim()) return
+  async function verifyToken() {
+    if (!selectedDeparture || !boardingToken.trim()) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    setVerifiedPassenger(null)
+    try {
+      const passenger = await transportDriverService.verifyBoardingToken(selectedDeparture.id, boardingToken)
+      setVerifiedPassenger(passenger)
+      if (!passenger.eligible) setError(passenger.reason ?? 'This passenger cannot board this departure.')
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : 'Boarding token could not be verified. Check it and try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function confirmBoarding() {
+    if (!selectedDeparture || !verifiedPassenger?.eligible || !boardingToken.trim()) return
     await runAction(async () => {
-      await transportDriverService.verifyPassengerCode(bookingCode)
-      setBookingCode('')
-    }, 'Passenger booking verified and marked as boarded.')
+      await transportDriverService.confirmBoarding(selectedDeparture.id, boardingToken)
+      setBoardingToken('')
+      setVerifiedPassenger(null)
+    }, 'Passenger boarding confirmed and passenger notified.')
   }
 
   async function openBoarding(departure: DriverDeparture) {
@@ -158,7 +177,7 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
         {!activeDepartures.length && <div className="empty-state"><CalendarDays /><h3>No upcoming departures</h3><p>When a passenger searches a date that matches your online route and daypart, a dated trip will appear here. Operations can also schedule a trip using a KRAC vehicle.</p></div>}
       </>}
 
-      {(section === 'Passenger Manifest' || section === 'Active Trip') && <>
+      {(section === 'Passenger Manifest' || section === 'Active Trip' || section === 'Boarding Gate') && <>
         <div className="panel">
           <label className="field">Assigned departure
             <select value={selectedDepartureId} onChange={(event) => setSelectedDepartureId(event.target.value)}>
@@ -172,10 +191,20 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
           {!selectedDeparture && <p className="muted">Select one of your assigned departures to view its passengers and trip actions.</p>}
         </div>
 
-        {selectedDeparture && (selectedDeparture.status === 'boarding' || selectedDeparture.status === 'in_progress') && <form className="panel inline-form" onSubmit={(event) => { event.preventDefault(); void verifyCode() }}>
-          <label className="field">Passenger booking code<input autoComplete="off" value={bookingCode} onChange={(event) => setBookingCode(event.target.value.toUpperCase())} placeholder="Enter the code shown by the passenger" required /></label>
-          <button className="button button-primary" type="submit" disabled={saving || !bookingCode.trim()}><Check size={16} />{saving ? 'Verifying…' : 'Verify and board'}</button>
-        </form>}
+        {selectedDeparture && selectedDeparture.status === 'boarding' && (section === 'Boarding Gate' || section === 'Passenger Manifest' || section === 'Active Trip') && <div className="panel driver-boarding-panel">
+          <div><p className="eyebrow">DRIVER · BOARDING GATE</p><h2>Verify passenger boarding</h2><p className="muted">Scan the passenger QR code or enter the secure token shown in My Trips. Both methods use the same server verification.</p></div>
+          {section === 'Boarding Gate' && <div className="boarding-progress-summary"><div><strong>{selectedDeparture.confirmedPassengers}</strong><small>Passengers expected</small></div><div><strong>{selectedDeparture.boardedPassengers}</strong><small>Already boarded</small></div><div><strong>{Math.max(0, selectedDeparture.confirmedPassengers - selectedDeparture.boardedPassengers)}</strong><small>Yet to board</small></div><progress value={selectedDeparture.confirmedPassengers ? selectedDeparture.boardedPassengers : 0} max={Math.max(1, selectedDeparture.confirmedPassengers)} aria-label="Boarding progress" /></div>}
+          <DriverBoardingScanner onToken={setBoardingToken} />
+          <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void verifyToken() }}>
+            <label className="field">Boarding token<input autoComplete="off" value={boardingToken} onChange={(event) => { setBoardingToken(event.target.value); setVerifiedPassenger(null) }} placeholder="Paste or scan boarding token" required /></label>
+            <button className="button button-secondary" type="submit" disabled={saving || !boardingToken.trim()}><Check size={16} />{saving ? 'Verifying…' : 'Verify passenger'}</button>
+          </form>
+          {verifiedPassenger && <div className={`boarding-verification ${verifiedPassenger.eligible ? 'is-eligible' : 'is-ineligible'}`} role={verifiedPassenger.eligible ? 'status' : 'alert'}>
+            <h3>{verifiedPassenger.eligible ? 'Passenger verified' : verifiedPassenger.reason ?? 'Boarding not allowed'}</h3>
+            <dl><div><dt>Passenger</dt><dd>{verifiedPassenger.passengerName}</dd></div><div><dt>Booking reference</dt><dd>{verifiedPassenger.bookingReference}</dd></div><div><dt>Passengers</dt><dd>{verifiedPassenger.passengerCount}</dd></div><div><dt>Route</dt><dd>{verifiedPassenger.pickupStop} → {verifiedPassenger.dropoffStop}</dd></div><div><dt>Payment</dt><dd>{verifiedPassenger.paymentStatus.replaceAll('_', ' ')}</dd></div><div><dt>Boarding</dt><dd>{verifiedPassenger.boardingStatus.replaceAll('_', ' ')}</dd></div></dl>
+            {verifiedPassenger.eligible && <button className="button button-primary" type="button" disabled={saving} onClick={() => void confirmBoarding()}>{saving ? 'Confirming…' : 'Confirm boarding'}</button>}
+          </div>}
+        </div>}
 
         {selectedDeparture && <div className="panel">
           <div className="panel-heading"><h2>Passenger manifest</h2><span className="status-pill">{manifest.length}</span></div>
@@ -185,4 +214,93 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
       </>}
     </>}
   </>
+}
+
+type ScannedCode = { rawValue?: string }
+type QrDetector = { detect(source: HTMLVideoElement): Promise<ScannedCode[]> }
+type QrDetectorWindow = Window & {
+  BarcodeDetector?: new (options: { formats: string[] }) => QrDetector
+}
+
+function DriverBoardingScanner({ onToken }: { onToken: (token: string) => void }) {
+  const [active, setActive] = useState(false)
+  const [scannerError, setScannerError] = useState('')
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    if (!active) return
+    let stopped = false
+    let animationFrame = 0
+    let stream: MediaStream | null = null
+    const videoElement = videoRef.current
+    const Detector = (window as QrDetectorWindow).BarcodeDetector
+
+    if (!Detector || !videoElement) return
+
+    const detector = new Detector({ formats: ['qr_code'] })
+    const scan = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        if (stopped) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        videoElement.srcObject = stream
+        await videoElement.play()
+        setScannerError('')
+        const detectNext = async () => {
+          if (stopped) return
+          try {
+            const results = await detector.detect(videoElement)
+            const token = results.find((result) => result.rawValue)?.rawValue
+            if (token) {
+              onToken(token)
+              setActive(false)
+              return
+            }
+          } catch {
+            setScannerError('Could not read that QR code. Keep it in view or enter the token manually.')
+          }
+          animationFrame = window.requestAnimationFrame(() => { void detectNext() })
+        }
+        void detectNext()
+      } catch (cameraError) {
+        if (!stopped) {
+          const message = cameraError instanceof Error && cameraError.name === 'NotAllowedError'
+            ? 'Camera permission was denied. Allow camera access or enter the token manually.'
+            : 'Camera could not be opened. Enter the boarding token manually.'
+          setScannerError(message)
+          setActive(false)
+        }
+      }
+    }
+    void scan()
+    return () => {
+      stopped = true
+      window.cancelAnimationFrame(animationFrame)
+      stream?.getTracks().forEach((track) => track.stop())
+      videoElement.srcObject = null
+    }
+  }, [active, onToken])
+
+  function toggleScanner() {
+    if (active) {
+      setActive(false)
+      return
+    }
+    if (!(window as QrDetectorWindow).BarcodeDetector) {
+      setScannerError('QR scanning is not supported in this browser. Enter the boarding token manually.')
+      return
+    }
+    setScannerError('')
+    setActive(true)
+  }
+
+  return <div className="boarding-scanner">
+    <button className="button button-secondary" type="button" onClick={toggleScanner}>
+      {active ? 'Stop QR scanner' : 'Scan QR code'}
+    </button>
+    {active && <video ref={videoRef} className="boarding-camera" autoPlay muted playsInline aria-label="Camera scanning passenger QR code" />}
+    {scannerError && <p role="alert" className="fleet-feedback fleet-error">{scannerError}</p>}
+  </div>
 }

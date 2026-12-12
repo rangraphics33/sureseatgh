@@ -76,17 +76,20 @@ export default function DriverApplicationReview() {
 
   async function review(application: PendingDriverApplication, approved: boolean) {
     const outcome = approved ? 'approve' : 'reject'
+    const rejectionReason = approved ? undefined : window.prompt('Enter the reason for rejecting this Driver application:')?.trim()
+    if (!approved && !rejectionReason) return
     if (!window.confirm(`Are you sure you want to ${outcome} this Driver application?`)) return
 
     setBusyId(application.id)
     setActionError('')
     setActionMessage('')
     try {
-      const result = await sureSeatAuth.reviewDriverApplication(application.id, approved)
+      const result = await sureSeatAuth.reviewDriverApplication(application.id, approved, rejectionReason)
       setApplications((current) => current.filter((entry) => entry.id !== application.id))
       setPreview((current) => current?.applicationId === application.id ? null : current)
       if (result.auditVerified) {
-        setActionMessage(`Driver application ${approved ? 'approved' : 'rejected'} using the protected review function; its audit entry was verified.`)
+        setActionMessage(`Driver application ${approved ? 'approved' : 'rejected'} using the protected review function; its audit entry was verified.${result.emailSent ? ' An email notification was sent.' : ''}`)
+        if (!result.emailSent) setActionError(result.emailError || 'The application decision was saved, but email delivery could not be confirmed.')
       } else {
         setActionError(result.auditError || 'Review completed, but its audit entry could not be verified.')
       }

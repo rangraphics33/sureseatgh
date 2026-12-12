@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import type { AuthSnapshot, DriverApplicationInput } from '../../services/auth.ts'
+import type { AuthPortal } from './access.ts'
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'error' | 'preview'
 export type AuthMode = 'preview' | 'supabase' | 'invalid'
@@ -11,13 +12,14 @@ export interface AuthContextValue {
   error: string
   refresh: () => Promise<AuthSnapshot | null>
   signIn: (email: string, password: string) => Promise<AuthSnapshot>
-  signInWithGoogle: (returnTo?: string | null) => Promise<void>
-  signUp: (email: string, password: string, fullName: string, returnTo?: string | null) => Promise<AuthSnapshot | null>
+  signInWithGoogle: (returnTo?: string | null, portal?: AuthPortal) => Promise<void>
+  signUp: (email: string, password: string, fullName: string, returnTo?: string | null, portal?: AuthPortal) => Promise<AuthSnapshot | null>
   signOut: () => Promise<void>
-  requestPasswordReset: (email: string) => Promise<void>
+  requestPasswordReset: (email: string, portal?: AuthPortal) => Promise<void>
   updatePassword: (password: string) => Promise<void>
   updateOwnProfile: (input: { fullName: string; phone: string }) => Promise<void>
-  applyForDriver: (input: DriverApplicationInput) => Promise<void>
+  updateProfilePhoto: (file: File) => Promise<boolean>
+  applyForDriver: (input: DriverApplicationInput) => Promise<string>
   submitIdentityVerification: (file: File) => Promise<void>
 }
 

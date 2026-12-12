@@ -107,38 +107,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!current) throw new Error('Supabase did not return an authenticated account.')
       return current
     },
-    async signInWithGoogle(returnTo) {
+    async signInWithGoogle(returnTo, portal) {
       if (authMode !== 'supabase') throw new Error('Google sign-in is available only in Supabase authentication mode.')
-      await sureSeatAuth.signInWithGoogle(returnTo)
+      await sureSeatAuth.signInWithGoogle(returnTo, portal)
     },
-    async signUp(email, password, fullName, returnTo) {
+    async signUp(email, password, fullName, returnTo, portal) {
       if (authMode !== 'supabase') throw new Error('Registration is available only in Supabase authentication mode.')
-      const result = await sureSeatAuth.signUp(email, password, fullName, returnTo)
+      const result = await sureSeatAuth.signUp(email, password, fullName, returnTo, portal)
       if (result.session) return refresh()
       return null
     },
     async signOut() {
-      await sureSeatAuth.signOut()
+      if (authMode === 'supabase') await sureSeatAuth.signOut()
       requestId.current += 1
       setSnapshot(null)
       setError('')
       setStatus(authMode === 'preview' ? 'preview' : 'unauthenticated')
     },
-    requestPasswordReset: (email) => sureSeatAuth.requestPasswordReset(email),
+    requestPasswordReset: (email, portal) => sureSeatAuth.requestPasswordReset(email, portal),
     updatePassword: (password) => sureSeatAuth.updatePassword(password),
     async updateOwnProfile(input) {
       await sureSeatAuth.updateOwnProfile(input)
       await refresh()
     },
+    async updateProfilePhoto(file) {
+      const previousPhotoRemoved = await sureSeatAuth.updateOwnProfilePhoto(file)
+      await refresh()
+      return previousPhotoRemoved
+    },
     async applyForDriver(input: DriverApplicationInput) {
       let submitError: unknown = null
+      let applicationId = ''
       try {
-        await sureSeatAuth.submitDriverApplication(input)
+        applicationId = await sureSeatAuth.submitDriverApplication(input)
       } catch (error) {
         submitError = error
       }
       await refresh().catch(() => null)
       if (submitError) throw submitError
+      return applicationId
     },
     async submitIdentityVerification(file) {
       await sureSeatAuth.submitIdentityVerification(file)

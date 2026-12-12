@@ -22,8 +22,16 @@ export function getServiceClient(): SupabaseClient {
 
 export function getPaystackSecret(): string {
   const key = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
-  if (!key.startsWith('sk_test_')) throw new Error('Paystack test mode is not configured.')
+  if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) {
+    throw new Error('Configure a valid Paystack test or live secret key.')
+  }
   return key
+}
+
+export function getPaystackDomain(secret: string): 'test' | 'live' {
+  if (secret.startsWith('sk_test_')) return 'test'
+  if (secret.startsWith('sk_live_')) return 'live'
+  throw new Error('Paystack secret key does not identify a supported payment domain.')
 }
 
 export async function verifyPaystackReference(reference: string, secret: string) {
@@ -56,6 +64,8 @@ export async function applyVerifiedTransaction(
   providerSaysSuccess: boolean,
 ) {
   if (transaction.reference !== reference) throw new Error('Paystack returned a mismatched payment reference.')
+  const configuredDomain = getPaystackDomain(getPaystackSecret())
+  if (transaction.domain !== configuredDomain) throw new Error('Paystack transaction domain does not match the configured secret key.')
   const { data, error } = await service.rpc('confirm_transport_booking_payment', {
     p_provider_reference: reference,
     p_provider_transaction_id: String(transaction.id ?? ''),
@@ -67,6 +77,28 @@ export async function applyVerifiedTransaction(
   if (error) throw new Error(`Could not update verified booking payment: ${error.message}`)
   const result = Array.isArray(data) ? data[0] : data
   return result as { payment_status: string; booking_status: string } | null
+}
+
+export async function applyVerifiedSubscriptionTransaction(
+  service: SupabaseClient,
+  reference: string,
+  transaction: NonNullable<Awaited<ReturnType<typeof verifyPaystackReference>>['transaction']>,
+  providerSaysSuccess: boolean,
+) {
+  if (transaction.reference !== reference) throw new Error('Paystack returned a mismatched subscription payment reference.')
+  const configuredDomain = getPaystackDomain(getPaystackSecret())
+  if (transaction.domain !== configuredDomain) throw new Error('Paystack transaction domain does not match the configured secret key.')
+  const { data, error } = await service.rpc('confirm_transport_subscription_payment', {
+    p_provider_reference: reference,
+    p_provider_transaction_id: String(transaction.id ?? ''),
+    p_amount_minor: Number.isSafeInteger(transaction.amount) ? transaction.amount : -1,
+    p_currency: transaction.currency ?? '',
+    p_provider_domain: transaction.domain ?? '',
+    p_provider_says_success: providerSaysSuccess,
+  })
+  if (error) throw new Error(`Could not update verified subscription payment: ${error.message}`)
+  const result = Array.isArray(data) ? data[0] : data
+  return result as { payment_status: string; subscription_status: string } | null
 }
 
 function constantTimeEqual(left: Uint8Array, right: Uint8Array) {

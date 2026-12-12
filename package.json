@@ -7,12 +7,13 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --test tests/pricing.test.mjs tests/apiClient.test.mjs tests/platform.test.mjs tests/supabaseConfig.test.mjs tests/authAccess.test.mjs tests/driverSignupFlow.test.mjs tests/driverRouteAvailabilityFlow.test.mjs tests/driverPublishedDepartureFlow.test.mjs tests/adminDriverAssignmentReadiness.test.mjs tests/landingExperience.test.mjs tests/adminPeopleDirectoryMigration.test.mjs tests/adminSupportManagementMigration.test.mjs tests/driverOnboardingMigration.test.mjs tests/vehicleFleetMigration.test.mjs tests/transportCoreMigration.test.mjs tests/transportStandardFareMigration.test.mjs tests/transportPaymentMigration.test.mjs tests/transportDriverOperationsMigration.test.mjs tests/transportNotificationsMigration.test.mjs tests/transportDepartureReschedulingMigration.test.mjs tests/transportNotificationRealtimeMigration.test.mjs tests/driverRoutePreferencesMigration.test.mjs tests/adminDashboardMetrics.test.mjs tests/invitationDelivery.test.mjs",
+    "test": "node --test tests/pricing.test.mjs tests/apiClient.test.mjs tests/platform.test.mjs tests/supabaseConfig.test.mjs tests/authAccess.test.mjs tests/authRedirect.test.mjs tests/driverSignupFlow.test.mjs tests/driverRouteAvailabilityFlow.test.mjs tests/driverPublishedDepartureFlow.test.mjs tests/adminDriverAssignmentReadiness.test.mjs tests/landingExperience.test.mjs tests/adminPeopleDirectoryMigration.test.mjs tests/adminSupportManagementMigration.test.mjs tests/driverOnboardingMigration.test.mjs tests/vehicleFleetMigration.test.mjs tests/transportCoreMigration.test.mjs tests/transportStandardFareMigration.test.mjs tests/transportPaymentMigration.test.mjs tests/transportSubscriptionsMigration.test.mjs tests/transportDriverOperationsMigration.test.mjs tests/transportNotificationsMigration.test.mjs tests/transportDepartureReschedulingMigration.test.mjs tests/transportNotificationRealtimeMigration.test.mjs tests/driverRoutePreferencesMigration.test.mjs tests/adminDashboardMetrics.test.mjs tests/invitationDelivery.test.mjs tests/transportBoardingTokensMigration.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
     "lucide-react": "^1.70.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

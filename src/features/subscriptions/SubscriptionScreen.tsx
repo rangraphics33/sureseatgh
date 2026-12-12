@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, CheckCircle2, CreditCard, MapPin, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type { Route } from '../../data/routes'
 import { platformService } from '../../services/platform'
+import { transportSubscriptionService } from '../../services/transportSubscriptions.ts'
 import {
   applyPaidRouteChange,
   formatGhs,
@@ -55,6 +56,7 @@ type Props = {
   onToast: (message: string) => void
   allowChanges?: boolean
   isPreviewMode: boolean
+  refreshKey?: number
 }
 
 type PendingRouteChange = {
@@ -84,7 +86,7 @@ function isPaymentStatus(value: string): value is PaymentStatus {
   return value === 'pending' || value === 'succeeded' || value === 'failed' || value === 'cancelled'
 }
 
-export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshotChange, onToast, allowChanges = true, isPreviewMode }: Props) {
+export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshotChange, onToast, allowChanges = true, isPreviewMode, refreshKey = 0 }: Props) {
   const availableRoutes = useMemo(
     () => routes.filter((route) => route.published && getRoutePricingStatus(route).valid),
     [routes],
@@ -109,6 +111,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
   const [isProcessing, setIsProcessing] = useState(false)
   const [paymentError, setPaymentError] = useState('')
   const [today, setToday] = useState(localDateString)
+  const [checkoutBusy, setCheckoutBusy] = useState(false)
   const attempt = useRef(0)
   const subscriptionSequence = useRef(0)
   const appliedPaymentIds = useRef(new Set<string>())
@@ -134,6 +137,12 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
   useEffect(() => {
     onSnapshotChange({ subscription, renewal, payments })
   }, [onSnapshotChange, payments, renewal, subscription])
+
+  useEffect(() => {
+    setSubscription(initialSnapshot.subscription)
+    setRenewal(initialSnapshot.renewal)
+    setPayments(initialSnapshot.payments)
+  }, [initialSnapshot, refreshKey])
 
   useEffect(() => {
     if (!subscription || !renewal
@@ -176,13 +185,9 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
     setWeekendError('')
   }
 
-  function purchase() {
+  async function purchase() {
     if (!allowChanges) {
       setPaymentError('New subscriptions are unavailable while identity verification is restricted.')
-      return
-    }
-    if (!isPreviewMode) {
-      setPaymentError('Subscription purchase and renewal are not connected in API mode.')
       return
     }
     if (!selectedRoute || !quote?.valid || !pricingStatus?.valid) {
@@ -191,6 +196,30 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
     }
     if (renewalMode && subscription && subscription.endDate >= today && quote.startDate <= subscription.endDate) {
       onToast('Choose a renewal start date after your current package ends.')
+      return
+    }
+    if (!isPreviewMode) {
+      setCheckoutBusy(true)
+      setPaymentError('')
+      try {
+        const hold = await transportSubscriptionService.createHold({
+          idempotencyKey: `SS-SUB-${crypto.randomUUID()}`,
+          routeId, pickupIndex, dropoffIndex, period, direction,
+          startDate: quote.startDate, weekendDates,
+        })
+        const checkout = await transportSubscriptionService.initialize(hold.subscription_id)
+        if (checkout?.authorizationUrl) {
+          window.location.assign(checkout.authorizationUrl)
+          return
+        }
+        const snapshot = await transportSubscriptionService.loadSnapshot()
+        onSnapshotChange(snapshot)
+        setPaymentError('Payment has been recorded and is being applied. Refresh shortly to confirm activation.')
+      } catch (error) {
+        setPaymentError(error instanceof Error ? error.message : 'Subscription checkout could not be started.')
+      } finally {
+        setCheckoutBusy(false)
+      }
       return
     }
     subscriptionSequence.current += 1
@@ -503,7 +532,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
           </div>
 
           {!changeMode && (!subscription || renewalMode) && quote && <section className="subscription-breakdown" aria-label="Subscription price breakdown">
-            <div className="subscription-breakdown-heading"><h3>Price breakdown</h3><span className="preview-label">PREVIEW DATA</span></div>
+            <div className="subscription-breakdown-heading"><h3>Price breakdown</h3><span className="preview-label">{isPreviewMode ? 'PREVIEW DATA' : 'SERVER RECHECKED'}</span></div>
             <div className="quote-line"><span>Selected journey</span><strong>{selectedRoute?.stops[pickupIndex]} → {selectedRoute?.stops[dropoffIndex]}</strong></div>
             <div className="quote-line"><span>One-way fare</span><strong>{quote.journeyFare === null ? '—' : formatGhs(quote.journeyFare)}</strong></div>
             <div className="quote-line"><span>Travel days × journeys per day</span><strong>{quote.eligibleDays} × {direction === 'both' ? 2 : 1} = {quote.journeys}</strong></div>
@@ -554,7 +583,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
             <button
               type="button"
               className="button button-primary"
-              disabled={!allowChanges || !isPreviewMode || isProcessing || (changeMode
+              disabled={!allowChanges || checkoutBusy || isProcessing || (changeMode
                 ? !selectedRoute || !pricingStatus?.valid || revisedFare === null || !remaining?.journeys
                 : subscription && !renewalMode
                   ? !!renewal
@@ -564,12 +593,13 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
               {changeMode
                 ? (routeChangeCosts?.additionalPayment ? `Continue to payment · ${formatGhs(routeChangeCosts.additionalPayment)}` : 'Apply route change')
                 : (subscription
-                  ? renewalMode ? isPreviewMode ? 'Activate renewal in preview' : 'Subscription activation unavailable' : renewal ? 'Renewal scheduled' : isPreviewMode ? 'Set up renewal' : 'Renewal unavailable'
-                  : isPreviewMode ? 'Activate subscription in preview' : 'Subscription activation unavailable')}
+                  ? renewalMode ? isPreviewMode ? 'Activate renewal in preview' : checkoutBusy ? 'Preparing secure checkout…' : 'Pay for renewal'
+                    : renewal ? 'Renewal scheduled' : isPreviewMode ? 'Set up renewal' : 'Renew now'
+                  : isPreviewMode ? 'Activate subscription in preview' : checkoutBusy ? 'Preparing secure checkout…' : 'Proceed to Payment')}
               <ArrowRight size={17} />
             </button>
           </div>}
-          {!isPreviewMode && <p className="preview-note" role="status">Subscription activation is disabled because live subscription and verified payment services are not connected. Preview activation is only a simulation and does not collect money.</p>}
+          {!isPreviewMode && !subscription && <p className="preview-note" role="status">Package price and journey count are displayed here; the server rechecks the route fare, schedule, identity eligibility and final amount before Paystack checkout.</p>}
           {paymentStatus && !pendingChange && !paymentError && <p className={`payment-result ${paymentStatus}`} role="status">
             {paymentStatus === 'succeeded' ? 'Preview payment succeeded.' : `Payment ${paymentStatus}. Your current subscription was not changed.`}
           </p>}
@@ -591,16 +621,16 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
               <span>Start<strong>{subscription.startDate}</strong></span>
               <span>Expires<strong>{subscription.endDate}</strong></span>
               <span>Paid<strong>{formatGhs(subscription.totalPaid)}</strong></span>
-              <span>Payment<strong>Paid · Preview</strong></span>
+              <span>Payment<strong>{isPreviewMode ? 'Paid · Preview' : 'Paystack verified'}</strong></span>
               <span>Remaining<strong>{remaining?.journeys ?? 0} journeys</strong></span>
             </div>
             <div className="button-row">
               <button type="button" className="button button-secondary" disabled={!allowChanges || !isPreviewMode || changeMode || !remaining?.journeys} onClick={startRouteChange}><MapPin />Change route</button>
-              <button type="button" className="button button-secondary" disabled={!allowChanges || !isPreviewMode || changeMode || !!renewal} onClick={renewSubscription}><RefreshCw />{renewal ? 'Renewal scheduled' : 'Renew'}</button>
+              <button type="button" className="button button-secondary" disabled={!allowChanges || changeMode || !!renewal} onClick={renewSubscription}><RefreshCw />{renewal ? 'Renewal scheduled' : 'Renew'}</button>
             </div>
             {!!remaining?.journeyIds.length && <button type="button" className="text-button mark-journey-button" disabled={!isPreviewMode || !remaining.journeyIds[0].startsWith(`${today}:`)} onClick={markNextJourneyComplete}>{remaining.journeyIds[0].startsWith(`${today}:`) ? 'Mark next journey complete · preview' : 'Journey completion available on travel date'}</button>}
-            {renewal && <div className="renewal-notice"><strong>Renewal scheduled</strong><span>{formatPackage(renewal.period)} · {renewal.startDate} – {renewal.endDate}</span><small>Your current subscription remains active until it expires. This is a preview schedule.</small></div>}
-            <p className="preview-note">Preview subscription state is held in this browser session. Route changes do not alter assigned or active trips.</p>
+            {renewal && <div className="renewal-notice"><strong>Renewal scheduled</strong><span>{formatPackage(renewal.period)} · {renewal.startDate} – {renewal.endDate}</span><small>Your current subscription remains active until it expires. {isPreviewMode ? 'This is a preview schedule.' : 'The renewal activates only after verified payment.'}</small></div>}
+            <p className="preview-note">{isPreviewMode ? 'Preview subscription state is held in this browser session.' : 'This subscription was activated by verified server-side Paystack payment.'} Route changes do not alter assigned or active trips.</p>
           </section> : <section className="panel subscription-empty">
             <span className="empty-icon"><MapPin /></span><h2>No active subscription</h2>
             <p className="muted">Choose a route and package to see your travel cost.</p>
@@ -612,7 +642,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
             <div className="panel-heading"><h2>Payment history</h2><CreditCard /></div>
             {payments.length ? <div className="payment-history-list">{payments.map((payment) => <article key={payment.id}>
               <span className={`payment-history-icon ${payment.status}`}><CheckCircle2 /></span>
-              <div><strong>{payment.description}</strong><small>{new Date(payment.date).toLocaleString()} · {payment.status} · preview</small></div>
+              <div><strong>{payment.description}</strong><small>{new Date(payment.date).toLocaleString()} · {payment.status}{isPreviewMode ? ' · preview' : ''}</small></div>
               <b>{formatGhs(payment.amount)}</b>
             </article>)}</div> : <p className="muted subscription-history-empty">No subscription payments yet.</p>}
             <p className="preview-note">Payments are sample transaction records linked to the subscription, not passenger wallet top-ups.</p>

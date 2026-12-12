@@ -18,8 +18,21 @@ enabled = false
 
 [auth]
 enabled = true
-site_url = "http://localhost:5173"
-additional_redirect_urls = ["http://localhost:5173"]
+site_url = "http://localhost:8080"
+additional_redirect_urls = [
+  "http://localhost:8080",
+  "http://localhost:8080/auth/callback",
+  "http://localhost:8080/reset-password",
+  "http://127.0.0.1:8080",
+  "http://127.0.0.1:8080/auth/callback",
+  "http://127.0.0.1:8080/reset-password",
+  "http://localhost:5173",
+  "http://localhost:5173/auth/callback",
+  "http://localhost:5173/reset-password",
+  "http://localhost:5176",
+  "http://localhost:5176/auth/callback",
+  "http://localhost:5176/reset-password"
+]
 enable_signup = true
 
 [auth.email]
@@ -35,11 +48,20 @@ file_size_limit = "10MiB"
 [functions.initialize-transport-payment]
 verify_jwt = false
 
+[functions.initialize-transport-subscription-payment]
+verify_jwt = false
+
 [functions.verify-transport-payment]
+verify_jwt = false
+
+[functions.verify-transport-subscription-payment]
 verify_jwt = false
 
 [functions.paystack-transport-webhook]
 verify_jwt = false
 
 [functions.invite-staff]
+verify_jwt = true
+
+[functions.send-driver-application-review-email]
 verify_jwt = true
