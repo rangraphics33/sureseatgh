@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { getSupabaseClient } from '../../services/supabaseClient.ts'
+import { toUserFacingError } from '../../services/userFacingErrors.ts'
 import { sureSeatAuth } from '../../services/auth.ts'
 import type { AuthSnapshot, DriverApplicationInput } from '../../services/auth.ts'
 import { resolveAuthMode } from './access.ts'
@@ -40,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return current
     } catch (loadError) {
-      const message = loadError instanceof Error ? loadError.message : 'Could not verify the current account.'
+      const message = toUserFacingError(loadError, 'We could not verify your account. Please try again.', 'auth-state').message
       if (currentRequestId === requestId.current) {
         setSnapshot(null)
         setStatus('error')
@@ -130,6 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await sureSeatAuth.updateOwnProfile(input)
       await refresh()
     },
+    updateOwnEmail: (email, portal) => sureSeatAuth.updateOwnEmail(email, portal),
     async updateProfilePhoto(file) {
       const previousPhotoRemoved = await sureSeatAuth.updateOwnProfilePhoto(file)
       await refresh()

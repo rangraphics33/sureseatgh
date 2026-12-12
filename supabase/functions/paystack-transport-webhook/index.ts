@@ -10,6 +10,32 @@ Deno.serve(async (request) => {
       event?: string
       data?: { reference?: unknown }
     }
+    if (typeof event.data?.reference === 'string' && event.event?.startsWith('refund.')) {
+      const reference = event.data.reference
+      const service = getServiceClient()
+      const secret = getPaystackSecret()
+      const lookup = await fetch(`https://api.paystack.co/refund?reference=${encodeURIComponent(reference)}`, {
+        headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12_000),
+      })
+      const payload = await lookup.json().catch(() => null) as {
+        status?: boolean
+        data?: { id?: number | string; reference?: string; status?: string; domain?: string }
+          | { id?: number | string; reference?: string; status?: string; domain?: string }[]
+      } | null
+      const refund = Array.isArray(payload?.data) ? payload.data[0] : payload?.data
+      if (!lookup.ok || !payload?.status || !refund || refund.reference !== reference || refund.domain !== (secret.startsWith('sk_test_') ? 'test' : 'live')) {
+        return jsonResponse(503, { error: 'Paystack refund verification is temporarily unavailable.' })
+      }
+      const { error: recordError } = await service.rpc('record_transport_refund_result', {
+        p_provider_refund_reference: reference,
+        p_provider_status: refund.status ?? event.event?.replace('refund.', '') ?? 'pending',
+        p_provider_refund_id: refund.id == null ? null : String(refund.id),
+        p_failure_code: refund.status === 'failed' ? 'provider_failed' : null,
+      })
+      if (recordError) throw new Error('Could not synchronize the verified refund update.')
+      return new Response(null, { status: 200 })
+    }
     if (event.event !== 'charge.success' || typeof event.data?.reference !== 'string') {
       return new Response(null, { status: 200 })
     }

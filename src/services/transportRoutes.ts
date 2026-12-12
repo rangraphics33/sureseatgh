@@ -1,6 +1,7 @@
 import type { Route } from '../data/routes.ts'
 import { initialRoutes } from '../data/routes.ts'
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 type RouteRow = {
   id: string
@@ -17,7 +18,7 @@ export type SaveTransportRouteInput = Pick<Route, 'name' | 'via' | 'stops' | 'st
 }
 
 function throwIfError(error: { message: string; code?: string } | null) {
-  if (error) throw new Error(error.message)
+  if (error) throw toUserFacingError(error, 'Routes could not be loaded or saved. Please try again.', 'transport-routes')
 }
 
 export async function getTransportRoutes(): Promise<Route[]> {

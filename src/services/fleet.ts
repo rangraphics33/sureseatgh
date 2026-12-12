@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export type VehicleStatus = 'active' | 'maintenance' | 'suspended' | 'retired'
 export type VehicleDocumentType = 'registration' | 'insurance' | 'roadworthiness'
@@ -112,7 +113,7 @@ const allowedDocumentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', '
 const maximumDocumentSize = 10 * 1024 * 1024
 
 function throwOnError(error: { message: string } | null, operation: string): void {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Fleet information could not be updated. Please try again.', operation)
 }
 
 export function isFleetSchemaUnavailable(error: unknown): boolean {

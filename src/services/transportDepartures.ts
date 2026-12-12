@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export interface TransportDeparture {
   id: string
@@ -31,7 +32,7 @@ export interface DepartureManifestEntry {
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Departure information could not be updated. Please try again.', operation)
 }
 
 export const transportDepartureService = {

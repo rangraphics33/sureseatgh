@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 import { buildAuthRedirectUrl } from './authRedirect.ts'
 
 export type AdminPersonRole = 'passenger' | 'driver' | 'staff'
@@ -31,7 +32,7 @@ export interface AdminDriverRoutePreference {
 }
 
 function throwOnError(error: { message: string } | null, action: string) {
-  if (error) throw new Error(`${action}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Account information could not be updated. Please try again.', action)
 }
 
 export const adminPeopleService = {

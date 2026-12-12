@@ -1,4 +1,4 @@
-export type SureSeatRole = 'passenger' | 'driver' | 'administrator' | 'super_admin' | 'staff'
+export type SureSeatRole = 'passenger' | 'driver' | 'administrator' | 'department_admin' | 'super_admin' | 'staff'
 export type Workspace = 'Passenger' | 'Driver' | 'Admin'
 export type AuthPortal = 'passenger' | 'driver' | 'admin'
 export type AuthRouteKind = 'login' | 'register' | 'forgot-password' | 'reset-password'
@@ -35,7 +35,21 @@ const staffPermissionsByAdminPath: Record<string, readonly string[]> = {
   '/admin/reports-analytics': ['reports.read'],
   '/admin/notifications': ['support.manage'],
   '/admin/support-requests': ['support.manage'],
-  '/admin/staff-access': [],
+  '/admin/refunds': ['refunds.read', 'refunds.manage'],
+  '/admin/audit-logs': ['audit.read'],
+  '/admin/operations': ['bookings.read', 'bookings.manage'],
+  '/admin/staff-access': ['staff.manage'],
+  '/admin/staff': ['staff.manage'],
+  '/admin/departments': ['departments.manage'],
+  '/admin/permissions': ['permissions.manage'],
+}
+
+function hasAdminRole(access: AccessContext) {
+  return access.roles.some((role) => ['administrator', 'department_admin', 'super_admin', 'staff'].includes(role))
+}
+
+function hasScopedAdminAccess(access: AccessContext) {
+  return access.roles.includes('super_admin') || (hasAdminRole(access) && access.permissions.length > 0)
 }
 
 export function resolveAuthMode(value: string | undefined): 'preview' | 'supabase' | 'invalid' {
@@ -76,7 +90,7 @@ export function canSignInToPortal(portal: AuthPortal, access: AccessContext): bo
   if (portal === 'driver') {
     return access.roles.includes('driver') && access.driverApplicationStatus === 'approved'
   }
-  return access.roles.some((role) => ['administrator', 'super_admin', 'staff'].includes(role))
+  return access.roles.includes('super_admin') || (hasAdminRole(access) && access.permissions.length > 0)
 }
 
 export function getWorkspaceOptions(access: AccessContext): Workspace[] {
@@ -85,8 +99,7 @@ export function getWorkspaceOptions(access: AccessContext): Workspace[] {
   if (access.roles.includes('driver') && access.driverApplicationStatus === 'approved') {
     workspaces.push('Driver')
   }
-  if (access.roles.includes('administrator') || access.roles.includes('super_admin')
-    || (access.roles.includes('staff') && access.permissions.length > 0)) {
+  if (hasScopedAdminAccess(access)) {
     workspaces.push('Admin')
   }
   return workspaces
@@ -104,13 +117,14 @@ export function canAccessWorkspacePath(pathname: string, access: AccessContext):
   }
   if (workspace !== 'admin') return true
 
-  if (access.roles.includes('administrator') || access.roles.includes('super_admin')) return true
-  if (!access.roles.includes('staff')) return false
-  if (pathname === '/admin/staff-access') return false
+  if (pathname === '/admin') return hasScopedAdminAccess(access)
+  if (pathname === '/admin/overview') return hasScopedAdminAccess(access)
+  if (access.roles.includes('super_admin')) return true
+  if (!hasAdminRole(access)) return false
 
   const requiredPermissions = staffPermissionsByAdminPath[pathname]
   if (!requiredPermissions) return false
-  if (requiredPermissions.length === 0) return access.permissions.length > 0
+  if (requiredPermissions.length === 0) return hasScopedAdminAccess(access)
   return requiredPermissions.some((permission) => access.permissions.includes(permission))
 }
 

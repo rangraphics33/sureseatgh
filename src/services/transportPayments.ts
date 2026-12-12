@@ -1,4 +1,5 @@
-import { getSupabaseClient } from './supabaseClient.ts'
+import { assertDevelopmentProjectIsIsolated, getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 interface InitializePaymentResponse {
   authorizationUrl?: string
@@ -14,25 +15,27 @@ interface VerifyPaymentResponse {
 }
 
 function throwFunctionError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'We’re still checking your payment. Check its status before paying again.', operation)
 }
 
 export const transportPaymentService = {
   async initialize(bookingId: string) {
+    assertDevelopmentProjectIsIsolated('trip payments')
     const { data, error } = await getSupabaseClient().functions.invoke<InitializePaymentResponse>(
       'initialize-transport-payment', { body: { bookingId } },
     )
     throwFunctionError(error, 'Could not start Paystack checkout')
-    if (data?.error) throw new Error(data.error)
+    if (data?.error) throw toUserFacingError({ message: data.error }, 'We couldn’t start payment. Please try again.', 'trip-payment-initialize')
     return data
   },
 
   async verify(input: { bookingId?: string; reference?: string }) {
+    assertDevelopmentProjectIsIsolated('trip payment verification')
     const { data, error } = await getSupabaseClient().functions.invoke<VerifyPaymentResponse>(
       'verify-transport-payment', { body: input },
     )
     throwFunctionError(error, 'Could not verify payment')
-    if (data?.error) throw new Error(data.error)
+    if (data?.error) throw toUserFacingError({ message: data.error }, 'We’re still checking your payment. Check its status before paying again.', 'trip-payment-verification')
     if (!data?.status) throw new Error('The payment service returned no verification result.')
     return data
   },

@@ -2,6 +2,7 @@ import type { Session, User } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabaseClient.ts'
 import type { SureSeatRole } from '../features/auth/access.ts'
 import { buildAuthRedirectUrl } from './authRedirect.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 import type { AuthPortal } from './authRedirect.ts'
 
 export type VerificationStatus = 'pending' | 'approved' | 'rejected'
@@ -95,6 +96,7 @@ const validRoles = new Set<SureSeatRole>([
   'passenger',
   'driver',
   'administrator',
+  'department_admin',
   'super_admin',
   'staff',
 ])
@@ -107,7 +109,7 @@ function assertRole(value: string): SureSeatRole {
 }
 
 function throwOnSupabaseError(error: { message: string } | null, operation: string): void {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'We couldn’t complete your account request. Please try again.', operation)
 }
 
 async function assertIdentityReviewPermission(client: ReturnType<typeof getSupabaseClient>) {
@@ -135,11 +137,32 @@ async function assertDriverReviewPermission(client: ReturnType<typeof getSupabas
 }
 
 export const sureSeatAuth = {
+  async updateOwnEmail(email: string, portal: AuthPortal = 'passenger') {
+    const nextEmail = email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail) || nextEmail.length > 254) {
+      throw new Error('Enter a valid email address.')
+    }
+    const client = getSupabaseClient()
+    const { data, error } = await client.auth.getUser()
+    throwOnSupabaseError(error, 'Could not validate the current account')
+    if (!data.user) throw new Error('Sign in before changing your email address.')
+    if (data.user.email?.toLowerCase() === nextEmail) throw new Error('That is already your current email address.')
+    const { error: updateError } = await client.auth.updateUser({ email: nextEmail }, {
+      emailRedirectTo: buildAuthRedirectUrl('/auth/callback', {
+        returnTo: portal === 'driver' ? '/driver/overview' : '/passenger/profile-verification',
+        portal,
+      }),
+    })
+    throwOnSupabaseError(updateError, 'Could not request the email change')
+  },
+
   async updateOwnProfile(input: { fullName: string; phone: string }) {
     const fullName = input.fullName.trim()
     const phone = input.phone.trim()
     if (!fullName || fullName.length > 120) throw new Error('Enter a name between 1 and 120 characters.')
-    if (phone.length > 30) throw new Error('Phone number must be 30 characters or fewer.')
+    if (phone.length > 30 || (phone && (!/^\+?[0-9\s().-]+$/.test(phone) || phone.replace(/\D/g, '').length < 7 || phone.replace(/\D/g, '').length > 15))) {
+      throw new Error('Enter a valid phone number with 7 to 15 digits.')
+    }
     const client = getSupabaseClient()
     const { data, error } = await client.auth.getUser()
     throwOnSupabaseError(error, 'Could not validate the current account')
@@ -449,7 +472,7 @@ export const sureSeatAuth = {
       : null
 
     let permissions: string[] = []
-    if (roles.includes('staff')) {
+    if (roles.some((role) => ['staff', 'administrator', 'department_admin'].includes(role))) {
       const { data, error } = await client.from('staff_permission_assignments')
         .select('permission_code')
         .eq('staff_user_id', user.id)
@@ -568,16 +591,16 @@ export const sureSeatAuth = {
         p_application_id: application.id,
       })
       if (cleanupError) {
-        throw new Error(`${originalMessage} The partial application could not be cleared for retry: ${cleanupError.message}`)
+        throw new Error(`${originalMessage} The partial application could not be cleared for retry: ${cleanupError.message}`, { cause: submissionError })
       }
       const paths = (removedPaths ?? []) as string[]
       if (paths.length) {
         const { error: storageCleanupError } = await client.storage.from('driver-documents').remove(paths)
         if (storageCleanupError) {
-          throw new Error(`${originalMessage} The application was cleared, but some private uploaded files could not be removed: ${storageCleanupError.message}`)
+          throw new Error(`${originalMessage} The application was cleared, but some private uploaded files could not be removed: ${storageCleanupError.message}`, { cause: submissionError })
         }
       }
-      throw new Error(`${originalMessage} The incomplete application was cleared so you can retry.`)
+      throw new Error(`${originalMessage} The incomplete application was cleared so you can retry.`, { cause: submissionError })
     }
     return application.id
   },

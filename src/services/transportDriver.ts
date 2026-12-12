@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export type DepartureStatus = 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled'
 export type JourneyStatus = 'not_boarded' | 'boarded' | 'completion_requested' | 'completed'
@@ -82,7 +83,7 @@ interface ManifestRow {
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'We couldn’t complete this trip operation. Please try again.', operation)
 }
 
 export const transportDriverService = {

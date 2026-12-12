@@ -4,6 +4,8 @@ import { ArrowRight, Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { canAccessWorkspacePath, canSignInToPortal, getSafeReturnPath, getWorkspaceOptions } from './access.ts'
 import type { AuthPortal } from './access.ts'
 import { useAuth } from './authContext.ts'
+import { toUserFacingError } from '../../services/userFacingErrors.ts'
+import { setAuthSessionPersistence } from '../../services/supabaseClient.ts'
 
 export type AuthScreenKind = 'login' | 'register' | 'forgot-password' | 'reset-password' | 'preview'
 
@@ -44,7 +46,7 @@ export default function AuthScreen({
   returnTo?: string | null
   portal?: AuthPortal
 }) {
-  const { mode, signIn, signInWithGoogle, signUp, requestPasswordReset, updatePassword } = useAuth()
+  const { mode, signIn, signInWithGoogle, signUp, requestPasswordReset, updatePassword, signOut } = useAuth()
   const [email, setEmail] = useState('')
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
@@ -54,6 +56,7 @@ export default function AuthScreen({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [rememberMe, setRememberMe] = useState(() => localStorage.getItem('sureseat-auth-remember-session') !== 'false')
   const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('sureseat-theme') === 'dark' ? 'dark' : 'light')
 
   useEffect(() => {
@@ -72,11 +75,13 @@ export default function AuthScreen({
     setBusy(true)
     try {
       if (kind === 'login') {
+        if (portal === 'admin') setAuthSessionPersistence(rememberMe)
         const snapshot = await signIn(email, password)
         const passengerCanContinueToDriverApplication = portal === 'driver'
           && snapshot.roles.includes('passenger')
           && !snapshot.roles.includes('driver')
         if (!canSignInToPortal(portal, snapshot) && !passengerCanContinueToDriverApplication) {
+          if (portal === 'admin') await signOut()
           throw new Error(portal === 'driver'
             ? 'This account does not have approved Driver access yet. Apply using your passenger account.'
             : portal === 'admin'
@@ -106,7 +111,7 @@ export default function AuthScreen({
         setNotice('Your password has been updated. You can continue to your workspace.')
       }
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'The request could not be completed.')
+      setError(toUserFacingError(submitError, 'We could not complete your request. Check your details and try again.', 'auth-form').message)
     } finally {
       setBusy(false)
     }
@@ -155,7 +160,7 @@ export default function AuthScreen({
           <span className="auth-icon"><ShieldCheck /></span>
           <p className="eyebrow">{portal.toUpperCase()} PORTAL</p>
           <h1 id="auth-title">Authentication is off in preview mode</h1>
-          <p className="entry-detail">Preview mode is explicitly selected. Continue to the existing sample workspace, or set <code>VITE_AUTH_MODE=supabase</code> to use Supabase authentication.</p>
+          <p className="entry-detail">Preview mode.</p>
           <a className="button button-primary auth-submit" href="/passenger/home">Continue to preview <ArrowRight /></a>
           <a className="auth-back-link" href="/">Back to SureSeat home</a>
         </section>
@@ -172,22 +177,24 @@ export default function AuthScreen({
           <span>Sure<span className="brand-gold">Seat</span></span>
         </a>
         <span className="auth-icon"><ShieldCheck /></span>
-        <p className="eyebrow">{portal.toUpperCase()} PORTAL</p>
+        <p className="eyebrow">{portal === 'admin' ? 'SECURE ADMINISTRATION PORTAL' : `${portal.toUpperCase()} PORTAL`}</p>
         <h1 id="auth-title">{portal === 'admin' && kind === 'login'
-          ? 'Administrator sign in'
+          ? 'Welcome to SureSeat Administration'
           : portal === 'driver' && kind === 'login' ? 'Driver sign in' : title}</h1>
         <p className="entry-detail">
           {isRegister
             ? portal === 'driver'
-              ? 'Create your SureSeat account, then complete the Driver application with your vehicle details and documents. Driver workspace access starts after administrator approval.'
-              : 'Create one account for passenger journeys. You can apply for an approved Driver role later.'
+              ? 'Driver application.'
+              : 'Passenger account.'
             : isForgot
-              ? 'Enter your email and we will send a reset link if the account is registered.'
+              ? 'Password reset.'
               : isReset
-                ? 'Use a strong password that you have not used elsewhere.'
-                : portal === 'driver'
-                  ? 'Use the same account you used to apply. Driver sign in becomes available after an administrator approves your application.'
-                  : 'Sign in to continue to your authorized SureSeat workspace.'}
+                ? 'New password.'
+                : portal === 'admin' && kind === 'login'
+                  ? 'Administration portal.'
+                  : portal === 'driver'
+                  ? 'Driver portal.'
+                  : 'Passenger portal.'}
         </p>
 
         {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
@@ -244,6 +251,7 @@ export default function AuthScreen({
                 </span>
               </div>
             )}
+            {portal === 'admin' && kind === 'login' && <label className="remember-session-option"><input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />Keep me signed in on this device</label>}
             <button className="button button-primary auth-submit" type="submit" disabled={busy}>
               {busy ? 'Please wait…' : isRegister ? portal === 'driver' ? 'Create account & continue' : 'Create account' : isForgot ? 'Send reset link' : isReset ? 'Update password' : 'Sign in'}
               {!busy && <ArrowRight />}

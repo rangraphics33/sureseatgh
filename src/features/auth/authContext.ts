@@ -18,6 +18,7 @@ export interface AuthContextValue {
   requestPasswordReset: (email: string, portal?: AuthPortal) => Promise<void>
   updatePassword: (password: string) => Promise<void>
   updateOwnProfile: (input: { fullName: string; phone: string }) => Promise<void>
+  updateOwnEmail: (email: string, portal?: AuthPortal) => Promise<void>
   updateProfilePhoto: (file: File) => Promise<boolean>
   applyForDriver: (input: DriverApplicationInput) => Promise<string>
   submitIdentityVerification: (file: File) => Promise<void>

@@ -20,6 +20,7 @@ import type { AuthScreenKind } from './AuthScreen.tsx'
 import { useAuth } from './authContext.ts'
 import { getSupabaseClient } from '../../services/supabaseClient.ts'
 import DriverApplicationStatus from '../driver/DriverApplicationStatus.tsx'
+import { toUserFacingError } from '../../services/userFacingErrors.ts'
 
 const requiredDriverDocuments = [
   { key: 'ghana_card', label: 'Ghana Card', accept: 'image/jpeg,image/png,application/pdf' },
@@ -42,7 +43,7 @@ function AccessMessage({ title, detail, action }: { title: string; detail: strin
 function WorkspacePicker() {
   const { snapshot, signOut } = useAuth()
   const [signOutError, setSignOutError] = useState('')
-  if (!snapshot) return <AccessMessage title="No workspace is available" detail="Sign in with a SureSeat account that has an assigned role." action={<a className="button button-primary" href="/login">Sign in <ArrowRight /></a>} />
+  if (!snapshot) return <AccessMessage title="No workspace is available" detail="Workspace unavailable." action={<a className="button button-primary" href="/login">Sign in <ArrowRight /></a>} />
 
   const workspaces = getWorkspaceOptions(snapshot)
   const paths = {
@@ -51,9 +52,9 @@ function WorkspacePicker() {
     Admin: '/admin/overview',
   } as const
   const descriptions = {
-    Passenger: 'Plan journeys, manage bookings and view your subscriptions.',
-    Driver: 'View assigned trips and driver tools.',
-    Admin: 'Open only the operational areas allowed by your assigned access.',
+    Passenger: 'Passenger workspace.',
+    Driver: 'Driver workspace.',
+    Admin: 'Admin workspace.',
   } as const
 
   return (
@@ -61,7 +62,7 @@ function WorkspacePicker() {
       <div className="entry-content">
         <p className="eyebrow">SURESEAT ACCOUNT</p>
         <h1>Choose a workspace</h1>
-        <p className="entry-detail">Your account may use more than one workspace. Choose where you want to continue.</p>
+        <p className="entry-detail">Workspace selection.</p>
         {isAccountRestricted(snapshot.profile) && <VerificationNotice />}
         <div className="entry-choices">
           {workspaces.map((workspace) => (
@@ -75,7 +76,13 @@ function WorkspacePicker() {
         </div>
         {snapshot.driverApplicationStatus && <p className="entry-preview-note">Driver application: <strong>{snapshot.driverApplicationStatus}</strong>{snapshot.driverApplicationStatus !== 'approved' && <> · <a href="/driver-application">View application</a></>}</p>}
         {signOutError && <p className="auth-feedback auth-error" role="alert">{signOutError}</p>}
-        <div className="auth-links"><a href="/driver-application">Apply to become a Driver</a><button type="button" className="text-button" onClick={() => void signOut().then(() => window.location.assign('/')).catch((error: unknown) => setSignOutError(error instanceof Error ? error.message : 'Could not sign out.'))}>Sign out</button></div>
+        <div className="auth-links"><a href="/driver-application">Apply to become a Driver</a><button type="button" className="text-button" onClick={() => {
+          const hasAdminAccess = snapshot.roles.includes('super_admin')
+            || (snapshot.permissions.length > 0 && snapshot.roles.some((role) => ['administrator', 'department_admin', 'staff'].includes(role)))
+          const hasDriverAccess = snapshot.roles.includes('driver')
+          const destination = hasAdminAccess ? '/admin/login' : hasDriverAccess ? '/driver/login' : '/passenger/login'
+          void signOut().then(() => window.location.assign(destination)).catch((error: unknown) => setSignOutError(toUserFacingError(error, 'We could not sign you out. Please try again.', 'sign-out').message))
+        }}>Sign out</button></div>
       </div>
     </main>
   )
@@ -131,16 +138,16 @@ function DriverApplication() {
       })
       window.location.assign(`/driver-application-submitted?application=${encodeURIComponent(applicationId)}`)
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'The application could not be submitted.')
+      setError(toUserFacingError(submitError, 'Your driver application could not be submitted. Please try again.', 'driver-application').message)
     } finally {
       setBusy(false)
     }
   }
 
-  if (!snapshot) return <AccessMessage title="Sign in to apply" detail="Driver applications are attached to your existing passenger account." action={<a className="button button-primary" href="/login?next=%2Fdriver-application">Sign in <ArrowRight /></a>} />
+  if (!snapshot) return <AccessMessage title="Sign in to apply" detail="Driver application." action={<a className="button button-primary" href="/login?next=%2Fdriver-application">Sign in <ArrowRight /></a>} />
 
   if (snapshot.driverApplicationStatus === 'approved') {
-    return <AccessMessage title="Driver access is approved" detail="Your existing account already has an approved Driver role." action={<a className="button button-primary" href="/driver/overview">Open Driver workspace <ArrowRight /></a>} />
+    return <AccessMessage title="Driver access is approved" detail="Driver access approved." action={<a className="button button-primary" href="/driver/overview">Open Driver workspace <ArrowRight /></a>} />
   }
 
   return (
@@ -148,7 +155,7 @@ function DriverApplication() {
       <div className="entry-content">
         <p className="eyebrow">DRIVER APPLICATION</p>
         <h1>Apply to drive with SureSeat</h1>
-        <p className="entry-detail">Submit your vehicle details and required documents. Your SureSeat account stays active while an administrator reviews your application. Driver workspace access begins only after approval.</p>
+        <p className="entry-detail">Driver application.</p>
         {snapshot.driverApplicationStatus === 'pending'
           ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><DriverRoutePreferences /></>
           : <>
@@ -170,7 +177,7 @@ function DriverApplication() {
                 </label>
                 <DriverRouteSelector selectedRouteIds={routeIds} onChange={setRouteIds} disabled={busy} />
                 <h2>Required documents</h2>
-                <p className="entry-detail">Upload clear images or PDFs. Maximum 10 MB per document. Your documents are stored in private storage.</p>
+                <p className="entry-detail">Document upload.</p>
                 {requiredDriverDocuments.map(({ key, label, accept }) => (
                   <label className="field" key={key}>{label}
                     <input
@@ -203,7 +210,7 @@ function DriverApplication() {
 
 function AuthFailure() {
   const { error, refresh } = useAuth()
-  return <AccessMessage title="Account access could not be verified" detail={error || 'A required account or role check failed. Access is blocked until the issue is resolved.'} action={<button className="button button-secondary" onClick={() => void refresh().catch(() => undefined)}>Try again</button>} />
+  return <AccessMessage title="Account access could not be verified" detail={error || 'Verification unavailable.'} action={<button className="button button-secondary" onClick={() => void refresh().catch(() => undefined)}>Try again</button>} />
 }
 
 function AcceptStaffInvitation() {
@@ -226,7 +233,7 @@ function AcceptStaffInvitation() {
   }
   const invitationPath = `${window.location.pathname}${window.location.search}`
   const next = encodeURIComponent(invitationPath)
-  return <AccessMessage title={accepted ? 'Staff access is ready' : 'Accept your staff invitation'} detail={error || (accepted ? 'Your department access has been added. Open your SureSeat workspace to continue.' : 'Sign in with the email address that received this invitation, then accept it to activate your staff access.')} action={<div className="button-row"><button className="button button-primary" type="button" onClick={() => accepted ? window.location.assign('/workspace') : void accept()} disabled={busy || accepted || !token}>{accepted ? 'Open workspace' : busy ? 'Accepting invitation…' : 'Accept invitation'}</button>{!accepted && <><a className="button button-secondary" href={`/login?next=${next}&portal=passenger`}>Sign in first</a><a className="text-button" href={`/register?next=${next}`}>Create account</a></>}</div>} />
+  return <AccessMessage title={accepted ? 'Staff access is ready' : 'Accept your staff invitation'} detail={error || (accepted ? 'Staff access ready.' : 'Staff invitation.')} action={<div className="button-row"><button className="button button-primary" type="button" onClick={() => accepted ? window.location.assign('/workspace') : void accept()} disabled={busy || accepted || !token}>{accepted ? 'Open workspace' : busy ? 'Accepting invitation…' : 'Accept invitation'}</button>{!accepted && <><a className="button button-secondary" href={`/login?next=${next}&portal=passenger`}>Sign in first</a><a className="text-button" href={`/register?next=${next}`}>Create account</a></>}</div>} />
 }
 
 export default function AuthRouter() {
@@ -295,13 +302,13 @@ export default function AuthRouter() {
 
   if (callbackError && status !== 'authenticated') return <AccessMessage
     title="Google sign-in did not finish"
-    detail={callbackError.replaceAll('+', ' ')}
+    detail="Sign-in could not finish. Return to the sign-in page and try again."
     action={<a className="button button-primary" href={`/${portal}/login`}>Return to {portal} sign-in <ArrowRight /></a>}
   />
   if (mode === 'invalid' || status === 'error') return <AuthFailure />
   if (mode === 'preview') {
     if (resolvedAuthRoute) return <AuthScreen kind="preview" portal={portal} />
-    if (pathname === '/workspace') return <AccessMessage title="Preview workspace" detail="Preview mode has no authenticated roles. Use the existing passenger sample workspace to explore the current application." action={<a className="button button-primary" href="/passenger/home">Continue to preview <ArrowRight /></a>} />
+    if (pathname === '/workspace') return <AccessMessage title="Preview workspace" detail="Preview mode." action={<a className="button button-primary" href="/passenger/home">Continue to preview <ArrowRight /></a>} />
     if (pathname === '/driver-application') return <AuthScreen kind="preview" />
     return <App />
   }
@@ -313,9 +320,9 @@ export default function AuthRouter() {
   if (pathname === '/auth/callback') {
     return status === 'authenticated'
       ? null
-      : <AccessMessage title="Check your email" detail="If your email address is confirmed, return here after opening the confirmation link and sign in." action={<a className="button button-primary" href="/login">Sign in <ArrowRight /></a>} />
+      : <AccessMessage title="Check your email" detail="Email confirmation." action={<a className="button button-primary" href="/login">Sign in <ArrowRight /></a>} />
   }
-  if (status === 'unauthenticated' && (pathname === '/workspace' || pathname === '/accept-invitation' || pathname.startsWith('/passenger/')
+  if (status === 'unauthenticated' && (pathname === '/workspace' || pathname === '/accept-invitation' || pathname === '/admin' || pathname.startsWith('/passenger/')
     || pathname.startsWith('/driver/') || pathname.startsWith('/admin/') || pathname === '/driver-application' || pathname === '/driver-application-submitted')) {
     const requested = `${pathname}${window.location.search}`
     return <AuthScreen kind="login" returnTo={requested} portal={getPortalForWorkspacePath(pathname) ?? 'passenger'} />
@@ -330,19 +337,19 @@ export default function AuthRouter() {
     return <DriverApplicationStatus applicationId={new URLSearchParams(window.location.search).get('application') ?? undefined} submitted />
   }
 
-  if (pathname.startsWith('/passenger/') || pathname.startsWith('/driver/') || pathname.startsWith('/admin/')) {
+  if (pathname === '/admin' || pathname.startsWith('/passenger/') || pathname.startsWith('/driver/') || pathname.startsWith('/admin/')) {
     if (!canAccessWorkspacePath(pathname, snapshot)) {
       return <AccessMessage
         title="This workspace is not available"
         detail={snapshot.driverApplicationStatus === 'pending'
-          ? 'Your Driver application is awaiting administrator approval. Passenger access remains available.'
-          : 'Your signed-in account does not have the role or permission required for this area.'}
+          ? 'Driver application pending.'
+          : 'Workspace unavailable.'}
         action={<a className="button button-primary" href="/workspace">Choose an available workspace <ArrowRight /></a>}
       />
     }
 
     if (isAccountRestricted(snapshot.profile) && pathname === '/passenger/booking') {
-      return <main className="entry-page"><div className="entry-content"><VerificationNotice /><h1>Bookings are unavailable</h1><p className="entry-detail">You can still sign in, review existing trips and subscriptions, submit identity documents, and contact support. Existing bookings and paid subscriptions are not removed.</p><a className="button button-primary" href="/passenger/profile-verification">View verification status <ArrowRight /></a></div></main>
+      return <main className="entry-page"><div className="entry-content"><VerificationNotice /><h1>Bookings are unavailable</h1><p className="entry-detail">Bookings unavailable.</p><a className="button button-primary" href="/passenger/profile-verification">View verification status <ArrowRight /></a></div></main>
     }
     return <App />
   }

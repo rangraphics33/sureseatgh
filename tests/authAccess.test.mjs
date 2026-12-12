@@ -48,7 +48,8 @@ test('portal auth routes are explicit and portal roles remain required', () => {
   assert.equal(canSignInToPortal('passenger', { roles: ['passenger'], permissions: [], driverApplicationStatus: null }), true)
   assert.equal(canSignInToPortal('driver', { roles: ['driver'], permissions: [], driverApplicationStatus: 'pending' }), false)
   assert.equal(canSignInToPortal('driver', { roles: ['driver'], permissions: [], driverApplicationStatus: 'approved' }), true)
-  assert.equal(canSignInToPortal('admin', { roles: ['staff'], permissions: [], driverApplicationStatus: null }), true)
+  assert.equal(canSignInToPortal('admin', { roles: ['staff'], permissions: [], driverApplicationStatus: null }), false)
+  assert.equal(canSignInToPortal('admin', { roles: ['staff'], permissions: ['drivers.read'], driverApplicationStatus: null }), true)
   assert.equal(canSignInToPortal('admin', { roles: ['passenger'], permissions: [], driverApplicationStatus: null }), false)
 })
 
@@ -75,15 +76,20 @@ test('Driver application review is limited to drivers.approve', () => {
   assert.equal(canAccessWorkspacePath('/admin/driver-applications', reviewer), true)
   assert.equal(canAccessWorkspacePath('/admin/driver-applications', {
     roles: ['administrator'],
-    permissions: [],
+    permissions: ['drivers.approve'],
     driverApplicationStatus: null,
   }), true)
 })
 
-test('administrators can access operational routes while passengers cannot', () => {
+test('administrators require explicit permissions while passengers cannot access admin routes', () => {
   assert.equal(canAccessWorkspacePath('/admin/payments', {
     roles: ['administrator'],
     permissions: [],
+    driverApplicationStatus: null,
+  }), false)
+  assert.equal(canAccessWorkspacePath('/admin/payments', {
+    roles: ['administrator'],
+    permissions: ['subscriptions.read'],
     driverApplicationStatus: null,
   }), true)
   assert.equal(canAccessWorkspacePath('/admin/payments', {

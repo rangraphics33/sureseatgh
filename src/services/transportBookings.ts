@@ -1,6 +1,7 @@
 import type { PreviewRide } from '../data/previewData.ts'
 import type { BookingRecord, CreateBookingRequest, PaginatedResult, RideSearchRequest } from './platform.ts'
-import { getSupabaseClient } from './supabaseClient.ts'
+import { assertDevelopmentProjectIsIsolated, getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 interface DepartureSearchRow {
   departure_id: string
@@ -33,8 +34,8 @@ interface BookingRow {
   subscription_id?: string | null
 }
 
-function throwOnError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+function throwOnError(error: { message: string; code?: string; details?: string; hint?: string } | null, operation: string) {
+  if (error) throw toUserFacingError(error, 'We couldn’t complete this booking action. Please try again.', operation)
 }
 
 function displayTime(value: string) {
@@ -96,6 +97,7 @@ export const transportBookingService = {
   },
 
   async createHold(request: CreateBookingRequest): Promise<BookingRecord> {
+    assertDevelopmentProjectIsIsolated('booking holds')
     const { data, error } = await getSupabaseClient().rpc('create_transport_booking_hold', {
       p_idempotency_key: request.idempotencyKey,
       p_departure_id: request.rideId,
@@ -109,6 +111,7 @@ export const transportBookingService = {
   },
 
   async createSubscriptionBooking(request: CreateBookingRequest, subscriptionId: string): Promise<BookingRecord> {
+    assertDevelopmentProjectIsIsolated('subscription bookings')
     const { data, error } = await getSupabaseClient().rpc('create_subscription_transport_booking', {
       p_idempotency_key: request.idempotencyKey,
       p_departure_id: request.rideId,
@@ -131,21 +134,8 @@ export const transportBookingService = {
     throwOnError(error, 'Could not load your bookings')
     const rows = (data ?? []) as BookingRow[]
     const total = Number(rows[0]?.total_count ?? 0)
-    const journeyStatuses = new Map<string, BookingRecord['journeyStatus']>()
-    if (rows.length) {
-      const { data: statusRows, error: statusError } = await client
-        .from('transport_bookings')
-        .select('id,journey_status,subscription_id')
-        .in('id', rows.map((row) => row.booking_id))
-      throwOnError(statusError, 'Could not load journey statuses')
-      for (const statusRow of statusRows ?? []) {
-        journeyStatuses.set(statusRow.id, statusRow.journey_status as BookingRecord['journeyStatus'])
-        const item = rows.find((row) => row.booking_id === statusRow.id)
-        if (item) item.subscription_id = statusRow.subscription_id
-      }
-    }
     return {
-      items: rows.map((row) => toBookingRecord(row, journeyStatuses.get(row.booking_id))),
+      items: rows.map((row) => toBookingRecord(row)),
       page,
       pageSize,
       total,
@@ -154,6 +144,7 @@ export const transportBookingService = {
   },
 
   async requestJourneyCompletion(bookingId: string): Promise<void> {
+    assertDevelopmentProjectIsIsolated('journey updates')
     const { error } = await getSupabaseClient().rpc('request_passenger_journey_completion', {
       p_booking_id: bookingId,
     })

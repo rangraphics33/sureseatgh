@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export type DashboardMetricStatus = 'live' | 'not_connected' | 'access_denied' | 'error'
 
@@ -29,7 +30,7 @@ export interface AdminDashboardAccess {
 }
 
 function isAdministrator(access: AdminDashboardAccess) {
-  return access.roles.includes('administrator') || access.roles.includes('super_admin')
+  return access.roles.includes('super_admin')
 }
 
 function canRead(access: AdminDashboardAccess, permission: string) {
@@ -43,7 +44,7 @@ function classifyQueryError(error: { code?: string; message: string }): Pick<Das
   if (error.code === '42501' || /row-level security|permission denied/i.test(error.message)) {
     return { status: 'access_denied', detail: 'Your account does not have permission to view this data.' }
   }
-  return { status: 'error', detail: error.message }
+  return { status: 'error', detail: toUserFacingError(error, 'This report is temporarily unavailable. Please try again.', 'admin-dashboard').message }
 }
 
 async function countRows(

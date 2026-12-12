@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export type DepartureWindow = 'Morning' | 'Evening'
 
@@ -9,7 +10,7 @@ export interface DriverRoutePreference {
 }
 
 function throwIfError(error: { message: string } | null, action: string) {
-  if (error) throw new Error(`${action}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Your preferred routes could not be updated. Please try again.', action)
 }
 
 export const driverRoutePreferenceService = {

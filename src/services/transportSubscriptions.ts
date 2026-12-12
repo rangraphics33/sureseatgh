@@ -1,5 +1,6 @@
-import { getSupabaseClient } from './supabaseClient.ts'
+import { assertDevelopmentProjectIsIsolated, getSupabaseClient } from './supabaseClient.ts'
 import type { SubscriptionSnapshot, ActiveSubscription, SubscriptionPayment } from '../features/subscriptions/SubscriptionScreen.tsx'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 interface SnapshotRow {
   subscription_id: string; route_id: string; pickup_stop_index: number; dropoff_stop_index: number
@@ -34,27 +35,30 @@ function mapSubscription(row: SnapshotRow, prefix = ''): ActiveSubscription | nu
 
 export const transportSubscriptionService = {
   async createHold(input: { idempotencyKey: string; routeId: string; pickupIndex: number; dropoffIndex: number; period: string; direction: string; startDate: string; weekendDates: string[] }) {
+    assertDevelopmentProjectIsIsolated('subscription purchases')
     const { data, error } = await getSupabaseClient().rpc('create_transport_subscription_hold', {
       p_idempotency_key: input.idempotencyKey, p_route_id: input.routeId,
       p_pickup_stop_index: input.pickupIndex, p_dropoff_stop_index: input.dropoffIndex,
       p_period: input.period, p_direction: input.direction, p_start_date: input.startDate,
       p_weekend_dates: input.weekendDates,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toUserFacingError(error, 'Subscription checkout could not be started. Please try again.', 'subscription-hold')
     const row = Array.isArray(data) ? data[0] : data
     if (!row?.subscription_id) throw new Error('The server returned no subscription purchase.')
     return row as { subscription_id: string; total_fare: number; hold_expires_at: string }
   },
   async initialize(subscriptionId: string) {
+    assertDevelopmentProjectIsIsolated('subscription payments')
     const { data, error } = await getSupabaseClient().functions.invoke<{ authorizationUrl?: string; status?: string; error?: string }>('initialize-transport-subscription-payment', { body: { subscriptionId } })
-    if (error) throw new Error(error.message)
-    if (data?.error) throw new Error(data.error)
+    if (error) throw toUserFacingError(error, 'We couldn’t start subscription payment. Please try again.', 'subscription-payment')
+    if (data?.error) throw toUserFacingError({ message: data.error }, 'We couldn’t start subscription payment. Please try again.', 'subscription-payment-initialize')
     return data
   },
   async verify(reference: string) {
+    assertDevelopmentProjectIsIsolated('subscription payment verification')
     const { data, error } = await getSupabaseClient().functions.invoke<{ status?: string; subscriptionStatus?: string; error?: string }>('verify-transport-subscription-payment', { body: { reference } })
-    if (error) throw new Error(error.message)
-    if (data?.error) throw new Error(data.error)
+    if (error) throw toUserFacingError(error, 'We’re still checking your payment. Check the status before paying again.', 'subscription-payment-verification')
+    if (data?.error) throw toUserFacingError({ message: data.error }, 'We’re still checking your payment. Check the status before paying again.', 'subscription-payment-verification')
     return data
   },
   async loadSnapshot(): Promise<SubscriptionSnapshot> {
@@ -62,8 +66,8 @@ export const transportSubscriptionService = {
     const [{ data: snapshotData, error: snapshotError }, { data: paymentData, error: paymentError }] = await Promise.all([
       client.rpc('list_my_transport_subscription_snapshot'), client.rpc('list_my_transport_subscription_payments'),
     ])
-    if (snapshotError) throw new Error(snapshotError.message)
-    if (paymentError) throw new Error(paymentError.message)
+    if (snapshotError) throw toUserFacingError(snapshotError, 'Your subscription details could not be loaded. Please try again.', 'subscription-snapshot')
+    if (paymentError) throw toUserFacingError(paymentError, 'Your subscription payment history could not be loaded. Please try again.', 'subscription-payment-history')
     const row = (Array.isArray(snapshotData) ? snapshotData[0] : snapshotData) as SnapshotRow | null
     const payments = ((paymentData ?? []) as { payment_id: string; created_at: string; amount: number; status: string; provider_reference: string }[])
       .map((p): SubscriptionPayment => ({ id: p.payment_id, date: p.created_at, description: `Subscription payment · ${p.provider_reference}`, amount: Number(p.amount), status: p.status === 'succeeded' ? 'succeeded' : p.status === 'failed' ? 'failed' : 'pending' }))

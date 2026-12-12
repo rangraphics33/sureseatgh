@@ -23,6 +23,7 @@ import { transportBookingService } from './services/transportBookings'
 import { transportNotificationService } from './services/transportNotifications.ts'
 import type { TransportNotification } from './services/transportNotifications.ts'
 import SubscriptionScreen from './features/subscriptions/SubscriptionScreen'
+import PassengerPaymentHistory from './features/passenger/PassengerPaymentHistory.tsx'
 import type { SubscriptionSnapshot } from './features/subscriptions/SubscriptionScreen'
 import DriverApplicationReview from './features/admin/DriverApplicationReview'
 import IdentityVerificationReview from './features/admin/IdentityVerificationReview'
@@ -32,6 +33,9 @@ import ScheduledDepartureManagement from './features/admin/ScheduledDepartureMan
 import AdminPeopleDirectory from './features/admin/AdminPeopleDirectory.tsx'
 import StaffAccessManagement from './features/admin/StaffAccessManagement.tsx'
 import AdminSupportManagement from './features/admin/AdminSupportManagement.tsx'
+import AuditLogManagement from './features/admin/AuditLogManagement.tsx'
+import AdminReports from './features/admin/AdminReports.tsx'
+import AdminRefundManagement from './features/admin/AdminRefundManagement.tsx'
 import DriverTransportWorkspace from './features/driver/DriverTransportWorkspace'
 import PendingDriverOverview from './features/driver/PendingDriverOverview.tsx'
 import DriverRoutePreferences from './features/driver/DriverRoutePreferences.tsx'
@@ -43,6 +47,7 @@ import type { AuthSnapshot } from './services/auth.ts'
 import { addRouteStop, formatGhs, getJourneyFare, getRemainingSchedule, getRoutePricingStatus, removeRouteStop, reorderRouteStop } from './utils/pricing'
 import { transportPaymentService } from './services/transportPayments.ts'
 import { transportSubscriptionService } from './services/transportSubscriptions.ts'
+import { toUserFacingError } from './services/userFacingErrors.ts'
 import { supportRequestService } from './services/supportRequests.ts'
 import './index.css'
 
@@ -71,7 +76,7 @@ type Booking = {
 }
 
 function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback
+  return toUserFacingError(error, fallback, 'application-action').message
 }
 
 function toBooking(record: BookingRecord, showPreviewData: boolean): Booking {
@@ -97,7 +102,7 @@ function toBooking(record: BookingRecord, showPreviewData: boolean): Booking {
 const navigation: Record<Workspace, { label: string; icon: ReactNode }[]> = {
   Passenger: [
     { label: 'Home', icon: <Home /> }, { label: 'Booking', icon: <Ticket /> },
-    { label: 'My Trips', icon: <CalendarDays /> }, { label: 'My Subscription', icon: <Ticket /> },
+    { label: 'My Trips', icon: <CalendarDays /> }, { label: 'Payment history', icon: <CreditCard /> }, { label: 'My Subscription', icon: <Ticket /> },
   ],
   Driver: [
     { label: 'Overview', icon: <LayoutDashboard /> }, { label: 'Assigned Trips', icon: <CalendarDays /> }, { label: 'Boarding Gate', icon: <CheckCircle2 /> },
@@ -122,9 +127,10 @@ const moreNavigation: Record<Workspace, { label: string; icon: ReactNode }[]> = 
     { label: 'Passengers', icon: <UserRound /> }, { label: 'Vehicles', icon: <Bus /> },
     { label: 'Routes', icon: <Navigation /> }, { label: 'Pickup points', icon: <MapPin /> },
     { label: 'Driver applications', icon: <FileCheck2 /> },
-    { label: 'Payments', icon: <CreditCard /> }, { label: 'Identity verification', icon: <FileCheck2 /> },
+    { label: 'Payments', icon: <CreditCard /> }, { label: 'Refund requests', icon: <RotateCcw /> }, { label: 'Identity verification', icon: <FileCheck2 /> },
     { label: 'Support requests', icon: <Headphones /> },
     { label: 'Reports & analytics', icon: <FileCheck2 /> },
+    { label: 'Audit logs', icon: <ShieldCheck /> },
     { label: 'Notifications', icon: <Bell /> }, { label: 'Platform settings', icon: <Settings /> },
     { label: 'Staff & access', icon: <ShieldCheck /> },
   ],
@@ -140,10 +146,10 @@ const adminDepartmentLabels: Record<AdminDepartment, string> = {
 }
 const adminDepartmentSections: Record<AdminDepartment, string[]> = {
   operations: ['Overview', 'Bookings', 'Trips', 'Routes', 'Pickup points'],
-  support: ['Passengers', 'Drivers', 'Driver applications', 'Identity verification', 'Notifications', 'Support requests'],
-  fleet: ['Vehicles'],
-  finance: ['Payments'],
-  insights: ['Reports & analytics', 'Platform settings', 'Staff & access'],
+    support: ['Passengers', 'Drivers', 'Driver applications', 'Identity verification', 'Notifications', 'Support requests'],
+    fleet: ['Vehicles'],
+    finance: ['Payments', 'Refund requests'],
+  insights: ['Reports & analytics', 'Audit logs', 'Platform settings', 'Staff & access'],
 }
 type AdminSection = (typeof adminSections)[number]
 const adminRowKeys: Record<AdminSection, keyof typeof adminPreviewRows> = {
@@ -304,7 +310,7 @@ function App() {
     authMode !== 'supabase' || !authSnapshot || canAccessWorkspacePath(sectionPath(workspace ?? 'Passenger', item.label), authSnapshot)
   ))
   const allAdminItems = [...navItems, ...moreItems]
-  const isPlatformAdmin = authSnapshot?.roles.some((role) => role === 'administrator' || role === 'super_admin') ?? false
+  const isPlatformAdmin = authSnapshot?.roles.includes('super_admin') ?? false
   const visibleAdminItems = workspace === 'Admin' && isPlatformAdmin
     ? allAdminItems.filter((item) => adminDepartmentSections[adminDepartment].includes(item.label))
     : allAdminItems
@@ -334,8 +340,8 @@ function App() {
     if (params.get('subscription_payment') !== 'return') return
     const reference = params.get('reference') ?? params.get('trxref')
     if (!reference) {
-      setToast('Checkout returned without a payment reference. Your subscription remains inactive until payment is verified.')
-      return
+      const timer = window.setTimeout(() => setToast('Checkout returned without a payment reference. Your subscription remains inactive until payment is verified.'), 0)
+      return () => window.clearTimeout(timer)
     }
     let cancelled = false
     void transportSubscriptionService.verify(reference).then((result) => {
@@ -1009,6 +1015,8 @@ function App() {
         </>
       case 'My Subscription':
         return <SubscriptionScreen routes={routes} initialSnapshot={subscriptionSnapshot} refreshKey={subscriptionReloadKey} onSnapshotChange={saveSubscriptionSnapshot} onToast={setToast} allowChanges={!accountRestricted} isPreviewMode={showPreviewData} />
+      case 'Payment history':
+        return authMode === 'supabase' ? <PassengerPaymentHistory /> : <><PageTitle eyebrow="PASSENGER · PAYMENTS" title="Payment history" detail="Preview payment history is not stored." /><EmptyState icon={<CreditCard />} title="No saved payments" detail="Sign in with a connected SureSeat account to see payment history." /></>
       case 'Live Tracking':
         return showPreviewData
           ? <><PageTitle eyebrow="PASSENGER · LIVE TRACKING" title="Track your ride" detail="Location updates are not connected in this preview." />
@@ -1098,15 +1106,15 @@ function App() {
     }
     if (section === 'Passengers' || section === 'Drivers') {
       if (authMode !== 'supabase') return <><PageTitle eyebrow="ADMIN · PEOPLE" title={`${section} directory`} detail="Account details are available when the authenticated database is connected." /><EmptyState icon={<UserRound />} title="Directory unavailable in preview" detail="No sample personal records are shown here." /></>
-      const isAdminRole = authSnapshot?.roles.some((role) => role === 'administrator' || role === 'super_admin') ?? false
-      const canSupportPeople = isAdminRole || authSnapshot?.permissions.includes('support.manage') === true
+      const isSuperAdmin = authSnapshot?.roles.includes('super_admin') ?? false
+      const canSupportPeople = isSuperAdmin || authSnapshot?.permissions.includes('support.manage') === true
       return <AdminPeopleDirectory
         role={section === 'Drivers' ? 'driver' : 'passenger'}
         onReviewDrivers={() => navigate('Driver applications')}
         canEdit={canSupportPeople}
         canResetPassword={canSupportPeople}
-        canReadIdentityDocuments={isAdminRole || authSnapshot?.permissions.includes('verification.review') === true}
-        canReadDriverDocuments={isAdminRole || authSnapshot?.permissions.includes('drivers.approve') === true}
+        canReadIdentityDocuments={isSuperAdmin || authSnapshot?.permissions.includes('verification.review') === true}
+        canReadDriverDocuments={isSuperAdmin || authSnapshot?.permissions.includes('drivers.approve') === true}
       />
     }
     if (section === 'Staff & access') {
@@ -1206,9 +1214,14 @@ function App() {
         if (!showPreviewData) return <><PageTitle eyebrow="ADMIN · OPERATIONS" title="Trip monitoring" detail="Authorized admin trip reporting is not connected." /><EmptyState icon={<CalendarDays />} title="No live trip feed available" detail="The current API exposes driver-scoped trip records, not an authorized Admin trip feed. No driver-specific data is shown here." /></>
         return <><PageTitle eyebrow="ADMIN · OPERATIONS" title="Trip monitoring" detail="Preview trip data. These are sample records, not live operations." />{driverTripsError ? <EmptyState icon={<CircleHelp />} title="Trips could not be loaded" detail={driverTripsError} action={<button className="button button-secondary" onClick={() => setDriverTripsReloadKey((key) => key + 1)}>Retry</button>} /> : driverTrips.length ? <div className="panel"><div className="table-scroll"><table><thead><tr><th>Trip</th><th>Route</th><th>Departure</th><th>Passengers</th><th>Status</th></tr></thead><tbody>{driverTrips.map((trip) => <tr key={trip.id}><td>{trip.code}</td><td>{trip.route}</td><td>{trip.date} · {trip.departure}</td><td>{trip.passengers} · sample</td><td><span className="status-pill">{trip.status}</span></td></tr>)}</tbody></table></div><p className="preview-note">All trip entries and passenger counts are sample data.</p></div> : <EmptyState icon={<CalendarDays />} title="No sample trip records available" detail="No preview trips are currently configured." />}</>
       case 'Reports & analytics':
+        if (authMode === 'supabase') return <AdminReports canReadReports={Boolean(authSnapshot?.roles.includes('super_admin') || authSnapshot?.permissions.some((permission) => ['reports.read', 'passengers.read', 'drivers.read', 'drivers.approve', 'bookings.read', 'subscriptions.read', 'support.manage', 'staff.manage', 'audit.read'].includes(permission)))} />
         return showPreviewData
           ? <><PageTitle eyebrow="ADMIN · INSIGHTS" title="Reports & analytics" detail="Preview-only indicators. These are illustrative and are not live reporting." /><div className="stats-grid"><StatCard label="Bookings this month" value="1,284" note="Illustrative sample" icon={<Ticket />} /><StatCard label="Completed journeys" value="962" note="Illustrative sample" icon={<CheckCircle2 />} /><StatCard label="Gross payment volume" value="GH₵ 36,520" note="Illustrative sample" icon={<CreditCard />} /></div><div className="panel"><div className="panel-heading"><h2>Platform activity</h2><PreviewLabel /></div><div className="report-bars">{[['Bookings', 78], ['Completed trips', 61], ['Driver onboarding', 42], ['Payment settlement', 68]].map(([label, percent]) => <div className="report-bar" key={label}><span>{label}</span><div><i style={{ width: `${percent}%` }} /></div><b>{percent}%</b></div>)}</div></div></>
           : <><PageTitle eyebrow="ADMIN · INSIGHTS" title="Reports & analytics" detail="Reporting is not connected to an authorized analytics source." /><EmptyState icon={<FileCheck2 />} title="No live reports available" detail="Bookings, trip, payment, and subscription reporting endpoints are not present in the current schema. No sample totals are shown." /></>
+      case 'Audit logs':
+        return authMode === 'supabase' ? <AuditLogManagement /> : <><PageTitle eyebrow="ADMIN · GOVERNANCE" title="Audit logs" detail="Live audit records require a connected authorized account." /><EmptyState icon={<ShieldCheck />} title="Audit log unavailable" detail="Connect Supabase authentication and the audit.read permission to access audit records." /></>
+      case 'Refund requests':
+        return authMode === 'supabase' ? <AdminRefundManagement /> : <><PageTitle eyebrow="ADMIN · FINANCE" title="Refund requests" detail="Refund management requires an authorized account." /><EmptyState icon={<CreditCard />} title="Refunds unavailable in preview" detail="No simulated refund requests are shown." /></>
       case 'Notifications':
         return showPreviewData
           ? <><PageTitle eyebrow="ADMIN · PLATFORM" title="Platform notifications" detail="Sample operational messages for the preview workspace." action={<button className="button button-secondary" onClick={() => { setReadNotifications(true); setToast('Preview notifications marked as read.') }}>Mark all read</button>} />{readNotifications ? <EmptyState icon={<CheckCircle2 />} title="No sample notifications" detail="You are up to date in this preview session." /> : <div className="card-list"><div className="panel notification-card"><Bell /><div><strong>New driver application needs review</strong><p className="muted">Sample application</p><PreviewLabel /></div></div><div className="panel notification-card"><ShieldCheck /><div><strong>Sample vehicle insurance review</strong><p className="muted">Sample record</p><PreviewLabel /></div></div></div>}</>
@@ -1229,7 +1242,7 @@ function App() {
 
   const activeTripCount = driverTrips.filter((trip) => trip.status === 'In progress').length
 
-  if (!workspace && window.location.pathname !== '/') return <main className="entry-page"><div className="entry-content"><p className="eyebrow">SURESEAT</p><h1>Page not found</h1><p className="entry-detail">That address does not match a SureSeat page.</p><a className="button button-primary" href="/">Return to home</a></div></main>
+  if (!workspace && window.location.pathname !== '/') return <main className="entry-page"><div className="entry-content"><p className="eyebrow">SURESEAT</p><h1>Page not found</h1><p className="entry-detail">Page not found.</p><a className="button button-primary" href="/">Return to home</a></div></main>
 
   if (!workspace) return <LandingPage
     theme={theme}
@@ -1413,8 +1426,8 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
   useEffect(() => {
     let active = true
     if (!authSnapshot?.profile.avatar_path) {
-      setProfilePhotoUrl(null)
-      return () => { active = false }
+      const timer = window.setTimeout(() => setProfilePhotoUrl(null), 0)
+      return () => { active = false; window.clearTimeout(timer) }
     }
     void sureSeatAuth.getOwnProfilePhotoUrl().then((url) => {
       if (active) setProfilePhotoUrl(url)
@@ -1506,7 +1519,7 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
               <label className="field">Full name<input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={120} autoComplete="name" required /></label>
               <label className="field">Phone number<input type="tel" value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} maxLength={30} autoComplete="tel" placeholder="Add a phone number" /></label>
             </div>
-            <p className="muted">Email address: {authSnapshot.user.email || 'Unavailable'} · Contact support to change it.</p>
+            <ProfileEmailUpdate key={authSnapshot.user.email ?? ''} currentEmail={authSnapshot.user.email ?? ''} />
             {profileError && <p className="auth-feedback auth-error" role="alert">{profileError}</p>}
             {profileSaved && <p className="auth-feedback auth-success" role="status">Your name and contact details are saved.</p>}
             <button className="button button-primary" type="submit" disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Save contact details'}</button>
@@ -1557,6 +1570,7 @@ function DriverProfile({ showPreviewData, authSnapshot }: { showPreviewData: boo
     const initial = name[0]?.toUpperCase() ?? 'D'
     return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Review your approved driver account, route and availability." />
       <div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">{initial}</span><div><h2>{name}</h2><p className="muted">{authSnapshot?.user.email ?? 'Email unavailable'}</p></div><span className="status-pill">{authSnapshot?.driverApplicationStatus ?? 'Status unavailable'}</span></div>
+        {authSnapshot && <DriverProfileEditor authSnapshot={authSnapshot} />}
         <div className="profile-details"><div><small>DRIVER APPLICATION</small><strong>{authSnapshot?.driverApplicationStatus ?? 'Unavailable'}</strong></div><div><small>ACCOUNT STATUS</small><strong>{authSnapshot?.profile.account_status ?? 'Unavailable'}</strong></div></div>
         <p className="preview-note">Sensitive driver identity documents are available only in the authorized onboarding review workflow.</p>
       </div>
@@ -1565,6 +1579,78 @@ function DriverProfile({ showPreviewData, authSnapshot }: { showPreviewData: boo
     </>
   }
   return <><PageTitle eyebrow="DRIVER · ACCOUNT" title="Driver profile & vehicle" detail="Sample driver credentials and assigned vehicle information." /><div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">K</span><div><h2>Kwame Mensah</h2><p className="muted">Driver · Account preview</p></div><span className="status-pill">Verified · Sample</span></div><div className="profile-details"><div><small>GHANA CARD</small><strong>•••• •••• 4821 · Sample verified</strong></div><div><small>DRIVER'S LICENCE</small><strong>DL-001-0000 · Sample verified</strong></div><div><small>VEHICLE REGISTRATION</small><strong>GR 4821-24 · Preview</strong></div><div><small>VEHICLE</small><strong>Toyota Coaster · 25 seats</strong></div><div><small>INSURANCE</small><strong>Sample expires 30 Dec</strong></div><div><small>DRIVER PHOTOGRAPH</small><strong>Sample record on file</strong></div></div><p className="preview-note">Sensitive identity and insurance documents are not collected or stored in this preview.</p></div></>
+}
+
+function ProfileEmailUpdate({ currentEmail, portal = 'passenger' }: { currentEmail: string; portal?: 'passenger' | 'driver' }) {
+  const { updateOwnEmail } = useAuth()
+  const [email, setEmail] = useState(currentEmail)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await updateOwnEmail(email, portal)
+      setNotice('Check the confirmation email from Supabase to finish changing your sign-in address. Your current address remains active until confirmation.')
+    } catch (changeError) {
+      setError(getErrorMessage(changeError, 'We could not request an email change. Please try again.'))
+    } finally { setBusy(false) }
+  }
+
+  return <form className="profile-edit-form" onSubmit={(event) => void submit(event)}>
+    <h2>Sign-in email</h2>
+    <label className="field">New email address<input type="email" autoComplete="email" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+    <p className="muted">Supabase will send a confirmation link. Your sign-in email changes only after the required confirmation is complete.</p>
+    {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
+    {notice && <p className="auth-feedback auth-success" role="status">{notice}</p>}
+    <button className="button button-secondary" type="submit" disabled={busy || email.trim().toLowerCase() === currentEmail.trim().toLowerCase()}>{busy ? 'Sending confirmation…' : 'Request email change'}</button>
+  </form>
+}
+
+function DriverProfileEditor({ authSnapshot }: { authSnapshot: AuthSnapshot }) {
+  const { updateOwnProfile } = useAuth()
+  const [name, setName] = useState(authSnapshot.profile.full_name ?? '')
+  const [phone, setPhone] = useState(authSnapshot.profile.phone ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setError(''); setSaved(false)
+    try { await updateOwnProfile({ fullName: name, phone }); setSaved(true) }
+    catch (saveError) { setError(getErrorMessage(saveError, 'Your profile could not be saved.')) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <form className="profile-edit-form" onSubmit={(event) => void save(event)}>
+      <h2>Contact details</h2><div className="form-grid">
+        <label className="field">Full name<input autoComplete="name" maxLength={120} required value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <label className="field">Phone number<input type="tel" autoComplete="tel" maxLength={30} value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
+      </div>
+      {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
+      {saved && <p className="auth-feedback auth-success" role="status">Your name and phone number are saved.</p>}
+      <button className="button button-primary" disabled={busy}>{busy ? 'Saving…' : 'Save contact details'}</button>
+    </form>
+    <ProfileEmailUpdate key={authSnapshot.user.email ?? ''} currentEmail={authSnapshot.user.email ?? ''} portal="driver" />
+    <DriverProfilePhoto />
+  </>
+}
+
+function DriverProfilePhoto() {
+  const { updateProfilePhoto } = useAuth()
+  const [url, setUrl] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { let active = true; void sureSeatAuth.getOwnProfilePhotoUrl().then((value) => { if (active) setUrl(value) }).catch(() => { if (active) setUrl(null) }); return () => { active = false } }, [])
+  async function upload(file?: File) {
+    if (!file) return
+    setBusy(true); setError('')
+    try { await updateProfilePhoto(file); setUrl(await sureSeatAuth.getOwnProfilePhotoUrl()) }
+    catch (uploadError) { setError(getErrorMessage(uploadError, 'We could not upload your profile picture. Please try again.')) }
+    finally { setBusy(false) }
+  }
+  return <div className="profile-edit-form"><h2>Profile picture</h2>{url && <img className="avatar avatar-large profile-photo" src={url} alt="Your driver profile" />}<label className="field">Upload a JPG, PNG or WebP image (up to 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => { void upload(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>{busy && <p className="muted" role="status">Uploading photo…</p>}{error && <p className="auth-feedback auth-error" role="alert">{error}</p>}</div>
 }
 
 function SupportForm({ toast, authMode, userId }: { toast: (message: string) => void; authMode: string; userId: string }) {

@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export interface TransportNotification {
   id: string
@@ -27,7 +28,7 @@ interface RealtimeNotificationRow extends Omit<NotificationRow, 'notification_id
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Notifications could not be updated. Please try again.', operation)
 }
 
 export const transportNotificationService = {

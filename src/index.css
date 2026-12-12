@@ -1025,6 +1025,8 @@ td .status-pill { font-size: 8px; }
 :root[data-theme="dark"] .auth-icon { background: #254237; color: #a0dec3; }
 .auth-card h1, .entry-content h1 { margin: 4px 0 11px; font-family: "Sora", sans-serif; font-size: clamp(27px, 5vw, 36px); letter-spacing: -1.2px; line-height: 1.15; }
 .auth-form { display: grid; gap: 16px; }
+.remember-session-option { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; cursor: pointer; }
+.remember-session-option input { width: 16px; height: 16px; accent-color: var(--green); }
 .auth-form .field { font-size: 11px; }
 .auth-form .document-file-input { padding: 0; overflow: hidden; }
 .auth-form .document-file-input::file-selector-button,

@@ -37,7 +37,7 @@ export default function DriverApplicationStatus({ applicationId, submitted = fal
   }, [applicationId])
 
   if (loading) return <main className="entry-page"><div className="entry-content" role="status">Loading your Driver application…</div></main>
-  if (error || !application) return <main className="entry-page"><div className="entry-content"><p className="eyebrow">DRIVER APPLICATION</p><h1>Application details unavailable</h1><p className="entry-detail">{error || 'We could not find an application linked to this account.'}</p><a className="button button-primary" href="/driver-application">Return to application <ArrowRight /></a></div></main>
+  if (error || !application) return <main className="entry-page"><div className="entry-content"><p className="eyebrow">DRIVER APPLICATION</p><h1>Application details unavailable</h1><p className="entry-detail">{error || 'Application unavailable.'}</p><a className="button button-primary" href="/driver-application">Return to application <ArrowRight /></a></div></main>
 
   const pending = application.status === 'pending'
   const approved = application.status === 'approved'
@@ -53,10 +53,10 @@ export default function DriverApplicationStatus({ applicationId, submitted = fal
       <p className="eyebrow">DRIVER APPLICATION · {statusLabel.toUpperCase()}</p>
       <h1>{submitted ? 'Congratulations! Your driver application has been submitted successfully.' : approved ? 'Your driver account is approved.' : pending ? 'Your Driver Account Is Awaiting Approval' : 'Your driver application was not approved.'}</h1>
       <p className="entry-detail">{approved
-        ? 'Your driver operations are now available. Continue to your Driver dashboard to review assignments and the Boarding Gate.'
+        ? 'Driver access approved.'
         : pending
-          ? 'Thank you for choosing to become a SureSeat driver. Your application and documents are with our team for administrative review. You can explore your dashboard while you wait; active driver operations are enabled only after approval.'
-          : application.rejectionReason || 'Review the decision details below. Contact SureSeat support if you need clarification or wish to appeal.'}</p>
+          ? 'Application pending.'
+          : application.rejectionReason || 'Application rejected.'}</p>
 
       <section className="panel driver-application-summary">
         <div className="section-heading"><div><h2>Application summary</h2><p className="muted">Your account and application status are tracked separately.</p></div><span className={`status-pill ${pending ? 'status-warning' : approved ? 'status-live' : ''}`}>{statusLabel}</span></div>

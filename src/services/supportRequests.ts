@@ -1,4 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.ts'
+import { toUserFacingError } from './userFacingErrors.ts'
 
 export type SupportTopic = 'Booking a ride' | 'My trip' | 'Payments' | 'Account verification' | 'Other'
 
@@ -43,7 +44,7 @@ interface SupportMessageRow {
 }
 
 function throwOnError(error: { message: string } | null, operation: string) {
-  if (error) throw new Error(`${operation}: ${error.message}`)
+  if (error) throw toUserFacingError(error, 'Your support request could not be completed. Please try again.', operation)
 }
 
 export const supportRequestService = {
