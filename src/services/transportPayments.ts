@@ -18,6 +18,22 @@ function throwFunctionError(error: { message: string } | null, operation: string
   if (error) throw toUserFacingError(error, 'We’re still checking your payment. Check its status before paying again.', operation)
 }
 
+export async function requireCheckout() {
+  assertDevelopmentProjectIsIsolated('payment checkout')
+  const { data, error } = await getSupabaseClient().functions.invoke<{ready:boolean; initiationEnabled:boolean}>(
+    'verify-transport-payment', {body:{preflight:true}},
+  )
+  if (error || !data?.ready || !data.initiationEnabled)
+    throw new Error('Checkout is paused. You can still check existing payments.')
+}
+
+export function openPaystack(url: string) {
+  const target = new URL(url)
+  if (target.origin !== 'https://checkout.paystack.com' || target.username || target.password || target.pathname.length < 2)
+    throw new Error('Invalid checkout address. Check payment history before paying.')
+  window.location.assign(target.href)
+}
+
 export const transportPaymentService = {
   async initialize(bookingId: string) {
     assertDevelopmentProjectIsIsolated('trip payments')

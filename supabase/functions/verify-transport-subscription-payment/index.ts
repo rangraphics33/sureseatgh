@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { applyVerifiedSubscriptionTransaction, corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference } from '../_shared/paystack.ts'
+import { getPaystackDomain, applyVerifiedSubscriptionTransaction, checkoutEnabled, corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference } from '../_shared/paystack.ts'
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -12,18 +12,37 @@ Deno.serve(async (request) => {
     const userClient = createClient(url, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false } })
     const { data: userResult, error: userError } = await userClient.auth.getUser(token)
     if (userError || !userResult.user) return jsonResponse(401, { error: 'Your session has expired. Sign in again.' })
-    const body = await request.json().catch(() => null) as { reference?: unknown } | null
-    if (typeof body?.reference !== 'string' || !/^SS-SUB-[0-9a-f-]{36}$/i.test(body.reference)) return jsonResponse(400, { error: 'Subscription payment reference is invalid.' })
+    const body = await request.json()
+    if (!body || 'mobileTest' in body || 'mode' in body) return jsonResponse(400, {error: 'Update your application.'})
+    const secret = getPaystackSecret()
+    const mode = getPaystackDomain(secret)
     const service = getServiceClient()
-    const { data: attempt, error } = await service.from('transport_subscription_payment_attempts').select('provider_reference').eq('passenger_user_id', userResult.user.id).eq('provider_reference', body.reference).maybeSingle()
-    if (error) throw new Error('Could not load subscription payment attempt.')
-    if (!attempt) return jsonResponse(404, { error: 'This payment does not belong to your account.' })
-    const verified = await verifyPaystackReference(attempt.provider_reference, getPaystackSecret())
-    if (!verified.found || !verified.transaction) return jsonResponse(200, { status: 'pending', subscriptionStatus: 'pending_payment' })
-    const result = await applyVerifiedSubscriptionTransaction(service, attempt.provider_reference, verified.transaction, verified.providerStatus === 'success')
-    return jsonResponse(200, { status: result?.payment_status ?? 'pending', subscriptionStatus: result?.subscription_status ?? 'pending_payment' })
-  } catch (error) {
-    console.error('verify-transport-subscription-payment failed', error instanceof Error ? error.message : 'unknown error')
-    return jsonResponse(503, { error: 'Payment status could not be verified. The subscription remains inactive until the server confirms it.' })
+    const config = await service.rpc('transport_payment_environment')
+    if (config.error || config.data !== mode) throw new Error('Payment database mismatch.')
+    const id = body.subscriptionId
+    const validId = typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)
+    if (body.preflight === true) return jsonResponse(200, {ready: true, initiationEnabled: checkoutEnabled()})
+    const hasReference = typeof body.reference === 'string' && /^SS-[a-z0-9-]{20,80}$/i.test(body.reference)
+    if ((!validId && !hasReference) || (id !== undefined && !validId) || (body.reference !== undefined && !hasReference))
+      return jsonResponse(400, {error: 'Invalid payment identifier.'})
+    let query = service.from('transport_subscription_payment_attempts').select('provider_reference,payment_environment,status')
+      .eq('passenger_user_id', userResult.user.id)
+    if (validId) query = query.eq('subscription_id', id)
+    if (hasReference) query = query.eq('provider_reference', body.reference)
+    const { data: attempt, error } = await query.maybeSingle()
+    if (error) throw error
+    if (!attempt) return hasReference ? jsonResponse(404, {error: 'Payment unavailable.'})
+      : jsonResponse(200, {status: 'not_started', subscriptionStatus: 'pending_payment'})
+    if (attempt.payment_environment !== mode) return jsonResponse(409, {error: 'Payment requires manual review.'})
+    const reference = attempt.provider_reference
+    const verified = await verifyPaystackReference(reference, secret)
+    if (!verified.transaction || !['success','failed','abandoned','reversed'].includes(verified.providerStatus ?? '')) {
+      return jsonResponse(200, {reference, subscriptionStatus: 'pending_payment',
+        status: verified.providerStatus === 'ongoing' && attempt.status === 'checkout_ready' ? 'checkout_ready' : 'pending'})
+    }
+    const result = await applyVerifiedSubscriptionTransaction(service, reference, verified.transaction, verified.providerStatus === 'success')
+    return jsonResponse(200, {reference, status: result?.payment_status ?? 'pending', subscriptionStatus: result?.subscription_status})
+  } catch {
+    return jsonResponse(503, {error: 'Check payment status again before paying.'})
   }
 })

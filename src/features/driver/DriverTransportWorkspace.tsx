@@ -23,13 +23,20 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
   const [departures, setDepartures] = useState<DriverDeparture[]>([])
   const [selectedDepartureId, setSelectedDepartureId] = useState('')
   const [manifest, setManifest] = useState<DriverManifestEntry[]>([])
-  const [boardingToken, setBoardingToken] = useState('')
+  const [boardingCode, setBoardingCode] = useState('')
   const [verifiedPassenger, setVerifiedPassenger] = useState<BoardingVerification | null>(null)
   const [loading, setLoading] = useState(true)
   const [manifestLoading, setManifestLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [cooldownSeconds, setCooldownSeconds] = useState(0)
+  const [cooldownDepartureId, setCooldownDepartureId] = useState('')
+  const selectedDeparture = departures.find((departure) => departure.id === selectedDepartureId)
+  const activeCooldownSeconds = cooldownDepartureId === selectedDepartureId ? cooldownSeconds : 0
+  const hasCooldown = cooldownSeconds > 0
+  const isScannedQr = /^QR:[0-9a-f]{48}$/.test(boardingCode)
+  const hasValidBoardingCredential = isScannedQr || /^[0-9]{4}$/.test(boardingCode)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -76,7 +83,24 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
     return () => window.clearTimeout(timer)
   }, [loadManifest, selectedDepartureId])
 
-  const selectedDeparture = departures.find((departure) => departure.id === selectedDepartureId)
+  useEffect(() => {
+    if (!selectedDepartureId || selectedDeparture?.status !== 'boarding') return
+    let cancelled = false
+    void transportDriverService.getBoardingVerificationStatus(selectedDepartureId).then((status) => {
+      if (!cancelled) {
+        setCooldownDepartureId(selectedDepartureId)
+        setCooldownSeconds(status.responseCode === 'RATE_LIMITED' ? status.retryAfterSeconds : 0)
+      }
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [selectedDepartureId, selectedDeparture?.status])
+
+  useEffect(() => {
+    if (!hasCooldown) return
+    const timer = window.setInterval(() => setCooldownSeconds((value) => Math.max(0, value - 1)), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasCooldown])
+
   const activeDepartures = useMemo(
     () => departures.filter((departure) => departure.status === 'scheduled'
       || departure.status === 'boarding' || departure.status === 'in_progress'),
@@ -102,29 +126,63 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
   }
 
   async function verifyToken() {
-    if (!selectedDeparture || !boardingToken.trim()) return
+    if (!selectedDeparture || !hasValidBoardingCredential) return
     setSaving(true)
     setError('')
     setNotice('')
     setVerifiedPassenger(null)
     try {
-      const passenger = await transportDriverService.verifyBoardingToken(selectedDeparture.id, boardingToken)
+      const passenger = await transportDriverService.verifyBoardingCode(selectedDeparture.id, boardingCode)
+      if (passenger.responseCode === 'RATE_LIMITED') {
+        setCooldownDepartureId(selectedDeparture.id)
+        setCooldownSeconds(passenger.retryAfterSeconds)
+        setError('Too many unsuccessful attempts. For security reasons, please wait before trying again.')
+        return
+      }
+      if (passenger.responseCode === 'INVALID_CODE') {
+        setError('Incorrect boarding code. Please check the code and try again.')
+        return
+      }
+      if (passenger.responseCode !== 'VERIFIED') {
+        const safeMessages: Partial<Record<BoardingVerification['responseCode'], string>> = {
+          UNAUTHORIZED: 'This departure is unavailable for boarding on your account.',
+          DEPARTURE_UNAVAILABLE: 'This departure is unavailable for boarding.',
+          TEMPORARILY_UNAVAILABLE: 'Boarding verification is temporarily unavailable. Please try again.',
+          BOOKING_UNAVAILABLE: 'This booking is not eligible for boarding.',
+          ALREADY_BOARDED: 'This passenger has already been boarded.',
+        }
+        setError(passenger.reason ?? safeMessages[passenger.responseCode] ?? 'This booking is not eligible for boarding.')
+        return
+      }
       setVerifiedPassenger(passenger)
       if (!passenger.eligible) setError(passenger.reason ?? 'This passenger cannot board this departure.')
     } catch (verifyError) {
-      setError(verifyError instanceof Error ? verifyError.message : 'Boarding token could not be verified. Check it and try again.')
+      setError(verifyError instanceof Error ? verifyError.message : 'Boarding code could not be verified. Check the four digits and try again.')
     } finally {
       setSaving(false)
     }
   }
 
   async function confirmBoarding() {
-    if (!selectedDeparture || !verifiedPassenger?.eligible || !boardingToken.trim()) return
+    if (!selectedDeparture || !verifiedPassenger?.eligible || !hasValidBoardingCredential) return
     await runAction(async () => {
-      await transportDriverService.confirmBoarding(selectedDeparture.id, boardingToken)
-      setBoardingToken('')
+      const result = await transportDriverService.confirmBoarding(selectedDeparture.id, boardingCode)
+      if (result.responseCode === 'RATE_LIMITED') {
+        setCooldownDepartureId(selectedDeparture.id)
+        setCooldownSeconds(result.retryAfterSeconds)
+        setError('Too many unsuccessful attempts. For security reasons, please wait before trying again.')
+        return
+      }
+      if (result.responseCode !== 'BOARDED') throw new Error('Passenger boarding could not be confirmed. Verify the code and booking status, then try again.')
+      setBoardingCode('')
       setVerifiedPassenger(null)
     }, 'Passenger boarding confirmed and passenger notified.')
+  }
+
+  function handleQrToken(token: string) {
+    setBoardingCode(token)
+    setVerifiedPassenger(null)
+    setError('')
   }
 
   async function openBoarding(departure: DriverDeparture) {
@@ -192,13 +250,15 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
         </div>
 
         {selectedDeparture && selectedDeparture.status === 'boarding' && (section === 'Boarding Gate' || section === 'Passenger Manifest' || section === 'Active Trip') && <div className="panel driver-boarding-panel">
-          <div><p className="eyebrow">DRIVER · BOARDING GATE</p><h2>Verify passenger boarding</h2><p className="muted">Scan the passenger QR code or enter the secure token shown in My Trips. Both methods use the same server verification.</p></div>
+          <div><p className="eyebrow">DRIVER · BOARDING GATE</p><h2>Verify passenger boarding</h2><p className="muted">Scan the passenger QR code or enter the four-digit boarding code shown in My Trips. Both methods use the same server verification.</p></div>
           {section === 'Boarding Gate' && <div className="boarding-progress-summary"><div><strong>{selectedDeparture.confirmedPassengers}</strong><small>Passengers expected</small></div><div><strong>{selectedDeparture.boardedPassengers}</strong><small>Already boarded</small></div><div><strong>{Math.max(0, selectedDeparture.confirmedPassengers - selectedDeparture.boardedPassengers)}</strong><small>Yet to board</small></div><progress value={selectedDeparture.confirmedPassengers ? selectedDeparture.boardedPassengers : 0} max={Math.max(1, selectedDeparture.confirmedPassengers)} aria-label="Boarding progress" /></div>}
-          <DriverBoardingScanner onToken={setBoardingToken} />
+          <DriverBoardingScanner onToken={handleQrToken} />
           <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void verifyToken() }}>
-            <label className="field">Boarding token<input autoComplete="off" value={boardingToken} onChange={(event) => { setBoardingToken(event.target.value); setVerifiedPassenger(null) }} placeholder="Paste or scan boarding token" required /></label>
-            <button className="button button-secondary" type="submit" disabled={saving || !boardingToken.trim()}><Check size={16} />{saving ? 'Verifying…' : 'Verify passenger'}</button>
+            <label className="field">4-digit boarding code<input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} minLength={4} value={isScannedQr ? '' : boardingCode} onChange={(event) => { setBoardingCode(event.target.value.replace(/[^0-9]/g, '').slice(0, 4)); setVerifiedPassenger(null) }} placeholder="0000" required={!isScannedQr} /></label>
+            {isScannedQr && <p className="muted" role="status">QR code scanned. Verify the passenger to continue.</p>}
+            <button className="button button-secondary" type="submit" disabled={saving || (activeCooldownSeconds > 0 && !isScannedQr) || !hasValidBoardingCredential}><Check size={16} />{saving ? 'Verifying…' : isScannedQr ? 'Verify scanned QR' : activeCooldownSeconds > 0 ? `Try again in ${String(Math.floor(activeCooldownSeconds / 60)).padStart(2, '0')}:${String(activeCooldownSeconds % 60).padStart(2, '0')}` : 'Verify passenger'}</button>
           </form>
+          {activeCooldownSeconds > 0 && <p className="fleet-feedback fleet-error" role="status">Too many unsuccessful attempts. For security reasons, please wait before trying again. Try again in {String(Math.floor(activeCooldownSeconds / 60)).padStart(2, '0')}:{String(activeCooldownSeconds % 60).padStart(2, '0')}.</p>}
           {verifiedPassenger && <div className={`boarding-verification ${verifiedPassenger.eligible ? 'is-eligible' : 'is-ineligible'}`} role={verifiedPassenger.eligible ? 'status' : 'alert'}>
             <h3>{verifiedPassenger.eligible ? 'Passenger verified' : verifiedPassenger.reason ?? 'Boarding not allowed'}</h3>
             <dl><div><dt>Passenger</dt><dd>{verifiedPassenger.passengerName}</dd></div><div><dt>Booking reference</dt><dd>{verifiedPassenger.bookingReference}</dd></div><div><dt>Passengers</dt><dd>{verifiedPassenger.passengerCount}</dd></div><div><dt>Route</dt><dd>{verifiedPassenger.pickupStop} → {verifiedPassenger.dropoffStop}</dd></div><div><dt>Payment</dt><dd>{verifiedPassenger.paymentStatus.replaceAll('_', ' ')}</dd></div><div><dt>Boarding</dt><dd>{verifiedPassenger.boardingStatus.replaceAll('_', ' ')}</dd></div></dl>
@@ -268,7 +328,7 @@ function DriverBoardingScanner({ onToken }: { onToken: (token: string) => void }
         if (!stopped) {
           const message = cameraError instanceof Error && cameraError.name === 'NotAllowedError'
             ? 'Camera permission was denied. Allow camera access or enter the token manually.'
-            : 'Camera could not be opened. Enter the boarding token manually.'
+            : 'Camera could not be opened. Enter the four-digit boarding code manually.'
           setScannerError(message)
           setActive(false)
         }
@@ -289,7 +349,7 @@ function DriverBoardingScanner({ onToken }: { onToken: (token: string) => void }
       return
     }
     if (!(window as QrDetectorWindow).BarcodeDetector) {
-      setScannerError('QR scanning is not supported in this browser. Enter the boarding token manually.')
+      setScannerError('QR scanning is not supported in this browser. Enter the four-digit boarding code manually.')
       return
     }
     setScannerError('')

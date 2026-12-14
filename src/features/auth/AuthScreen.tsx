@@ -153,16 +153,16 @@ export default function AuthScreen({
       <main className="auth-page">
         <section className="auth-card" aria-labelledby="auth-title">
           <div className="auth-top-actions"><button className="icon-button" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>{theme === 'light' ? <Moon /> : <Sun />}</button></div>
-          <a className="entry-brand" href="/" aria-label="SureSeat home">
+          <a className="entry-brand" href="/" aria-label="SureSeat Ghana home">
             <span className="brand-mark">S</span>
-            <span>Sure<span className="brand-gold">Seat</span></span>
+            <span>Sure<span className="brand-gold">Seat</span><span className="brand-country"> Ghana</span></span>
           </a>
           <span className="auth-icon"><ShieldCheck /></span>
           <p className="eyebrow">{portal.toUpperCase()} PORTAL</p>
           <h1 id="auth-title">Authentication is off in preview mode</h1>
-          <p className="entry-detail">Preview mode.</p>
+          <p className="entry-detail">This local preview does not connect to an account. Continue to explore the passenger experience.</p>
           <a className="button button-primary auth-submit" href="/passenger/home">Continue to preview <ArrowRight /></a>
-          <a className="auth-back-link" href="/">Back to SureSeat home</a>
+          <a className="auth-back-link" href="/">Back to SureSeat Ghana home</a>
         </section>
       </main>
     )
@@ -172,9 +172,9 @@ export default function AuthScreen({
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
         <div className="auth-top-actions"><button className="icon-button" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>{theme === 'light' ? <Moon /> : <Sun />}</button></div>
-        <a className="entry-brand" href="/" aria-label="SureSeat home">
+        <a className="entry-brand" href="/" aria-label="SureSeat Ghana home">
           <span className="brand-mark">S</span>
-          <span>Sure<span className="brand-gold">Seat</span></span>
+          <span>Sure<span className="brand-gold">Seat</span><span className="brand-country"> Ghana</span></span>
         </a>
         <span className="auth-icon"><ShieldCheck /></span>
         <p className="eyebrow">{portal === 'admin' ? 'SECURE ADMINISTRATION PORTAL' : `${portal.toUpperCase()} PORTAL`}</p>
@@ -184,17 +184,17 @@ export default function AuthScreen({
         <p className="entry-detail">
           {isRegister
             ? portal === 'driver'
-              ? 'Driver application.'
-              : 'Passenger account.'
+              ? 'Create an account to submit your driver application. Driving tools unlock after approval.'
+              : 'Create an account to book trips, manage your tickets and keep track of payments.'
             : isForgot
-              ? 'Password reset.'
+              ? 'Enter the email address on your account and we will send a password reset link if it is registered.'
               : isReset
-                ? 'New password.'
+                ? 'Choose a new password with at least 8 characters.'
                 : portal === 'admin' && kind === 'login'
-                  ? 'Administration portal.'
+                  ? 'Sign in with an authorized staff account to manage SureSeat Ghana.'
                   : portal === 'driver'
-                  ? 'Driver portal.'
-                  : 'Passenger portal.'}
+                  ? 'Sign in to view your driver workspace and assigned trips.'
+                  : 'Sign in to manage your bookings, boarding passes and account.'}
         </p>
 
         {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
@@ -265,7 +265,7 @@ export default function AuthScreen({
           {kind === 'register' && <><span>Already registered?</span><a href={loginPath}>Sign in</a></>}
           {(isForgot || isReset) && <a href={loginPath}>Back to sign in</a>}
         </nav>
-        <a className="auth-back-link" href="/">Back to SureSeat home</a>
+        <a className="auth-back-link" href="/">Back to SureSeat Ghana home</a>
       </section>
     </main>
   )

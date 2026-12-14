@@ -1,7 +1,13 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference, applyVerifiedTransaction } from '../_shared/paystack.ts'
+import { getPaystackDomain, applyVerifiedTransaction, checkoutEnabled, corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference } from '../_shared/paystack.ts'
 
 Deno.serve(async (request) => {
+  if (request.method === 'GET' && new URL(request.url).searchParams.get('payment') === 'mobile-return-plan') {
+    return new Response(null, { status: 302, headers: { Location: 'sureseat://payment-return?tab=Plans', 'Cache-Control': 'no-store' } })
+  }
+  if (request.method === 'GET' && new URL(request.url).searchParams.get('payment') === 'mobile-return') {
+    return new Response(null, { status: 302, headers: { Location: 'sureseat://payment-return', 'Cache-Control': 'no-store' } })
+  }
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (request.method !== 'POST') return jsonResponse(405, { error: 'Method not allowed.' })
   try {
@@ -9,46 +15,47 @@ Deno.serve(async (request) => {
     const url = Deno.env.get('SUPABASE_URL')
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY')
     if (!token || !url || !anonKey) return jsonResponse(401, { error: 'Sign in to verify payment.' })
-    const userClient = createClient(url, anonKey, {
-      global: { headers: { Authorization: `Bearer ${token}` } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
+    const userClient = createClient(url, anonKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false, autoRefreshToken: false } })
     const { data: userResult, error: userError } = await userClient.auth.getUser(token)
     if (userError || !userResult.user) return jsonResponse(401, { error: 'Your session has expired. Sign in again.' })
-    const body = await request.json().catch(() => null) as { reference?: unknown; bookingId?: unknown } | null
-    const hasReference = typeof body?.reference === 'string' && /^SS-[A-Za-z0-9-]{20,80}$/.test(body.reference)
-    const hasBookingId = typeof body?.bookingId === 'string' && /^[0-9a-f-]{36}$/i.test(body.bookingId)
-    if (!hasReference && !hasBookingId) {
-      return jsonResponse(400, { error: 'Payment reference is invalid.' })
-    }
-
+    const body = await request.json()
+    if (!body || 'mobileTest' in body || 'mode' in body) return jsonResponse(400, {error: 'Update your application.'})
+    const secret = getPaystackSecret()
+    const mode = getPaystackDomain(secret)
     const service = getServiceClient()
-    let query = service.from('transport_payment_attempts')
-      .select('provider_reference')
+    const config = await service.rpc('transport_payment_environment')
+    if (config.error || config.data !== mode) throw new Error('Payment database mismatch.')
+    const id = body.bookingId
+    const validId = typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)
+    if (body.preflight === true) return jsonResponse(200, {ready: true, initiationEnabled: checkoutEnabled()})
+    const hasReference = typeof body.reference === 'string' && /^SS-[a-z0-9-]{20,80}$/i.test(body.reference)
+    if ((!validId && !hasReference) || (id !== undefined && !validId) || (body.reference !== undefined && !hasReference))
+      return jsonResponse(400, {error: 'Invalid payment identifier.'})
+    let query = service.from('transport_payment_attempts').select('provider_reference,payment_environment,status')
       .eq('passenger_user_id', userResult.user.id)
-    query = hasReference ? query.eq('provider_reference', body!.reference as string)
-      : query.eq('booking_id', body!.bookingId as string)
-    const { data: attempt, error: attemptError } = await query.maybeSingle()
-    if (attemptError) throw new Error('Could not load payment attempt.')
-    if (!attempt) return jsonResponse(200, { status: 'not_started', bookingStatus: 'pending_payment' })
-
-    const verified = await verifyPaystackReference(attempt.provider_reference, getPaystackSecret())
-    if (!verified.found || !verified.transaction) return jsonResponse(200, { status: 'pending', bookingStatus: 'pending_payment' })
-    if (['failed', 'abandoned', 'reversed'].includes(verified.providerStatus ?? '')) {
-      const { error: failError } = await service.rpc('fail_transport_payment_attempt', {
-        p_provider_reference: attempt.provider_reference,
-        p_failure_code: `provider_${verified.providerStatus}`,
-      })
-      if (failError) throw new Error('Could not persist the provider failure status.')
-      return jsonResponse(200, { status: 'failed', bookingStatus: 'pending_payment' })
+    if (validId) query = query.eq('booking_id', id)
+    if (hasReference) query = query.eq('provider_reference', body.reference)
+    const { data: attempt, error } = await query.maybeSingle()
+    if (error) throw error
+    if (!attempt) return hasReference ? jsonResponse(404, {error: 'Payment unavailable.'})
+      : jsonResponse(200, {status: 'not_started', bookingStatus: 'pending_payment'})
+    if (attempt.payment_environment !== mode) return jsonResponse(409, {error: 'Payment requires manual review.'})
+    const reference = attempt.provider_reference
+    const verified = await verifyPaystackReference(reference, secret)
+    if (!verified.transaction || !['success','failed','abandoned','reversed'].includes(verified.providerStatus ?? '')) {
+      return jsonResponse(200, {reference, bookingStatus: 'pending_payment',
+        status: verified.providerStatus === 'ongoing' && attempt.status === 'checkout_ready' ? 'checkout_ready' : 'pending'})
     }
-    const result = await applyVerifiedTransaction(service, attempt.provider_reference, verified.transaction, verified.providerStatus === 'success')
-    return jsonResponse(200, {
-      status: result?.payment_status ?? 'pending',
-      bookingStatus: result?.booking_status ?? 'pending_payment',
-    })
-  } catch (error) {
-    console.error('verify-transport-payment failed', error instanceof Error ? error.message : 'unknown error')
-    return jsonResponse(503, { error: 'Payment status could not be verified. Your booking remains unconfirmed until the server confirms it.' })
+    if (verified.providerStatus !== 'success') {
+      const {error: failed} = await service.rpc('fail_transport_payment_attempt', {
+        p_provider_reference: reference, p_failure_code: 'provider_' + verified.providerStatus,
+      })
+      if (failed) throw failed
+      return jsonResponse(200, {reference, status:'failed', bookingStatus:'pending_payment'})
+    }
+    const result = await applyVerifiedTransaction(service, reference, verified.transaction, true)
+    return jsonResponse(200, {reference, status: result?.payment_status ?? 'pending', bookingStatus: result?.booking_status})
+  } catch {
+    return jsonResponse(503, {error: 'Check payment status again before paying.'})
   }
 })

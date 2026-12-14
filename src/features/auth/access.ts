@@ -136,7 +136,7 @@ export function isAccountRestricted(profile: AccessProfile, now = Date.now()): b
 }
 
 export function getSafeReturnPath(value: string | null): string | null {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\u0000-\u001f]/.test(value)) return null
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\') || [...value].some((character) => character.charCodeAt(0) < 32)) return null
   try {
     const parsed = new URL(value, 'https://sureseat.invalid')
     if (parsed.origin !== 'https://sureseat.invalid') return null

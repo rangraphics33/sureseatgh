@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowRight, ShieldCheck } from 'lucide-react'
 import App from '../../App.tsx'
 import type { DriverDocumentType } from '../../services/auth.ts'
-import DriverRoutePreferences from '../driver/DriverRoutePreferences.tsx'
 import DriverRouteSelector from '../driver/DriverRouteSelector.tsx'
 import {
   canAccessWorkspacePath,
@@ -21,6 +20,8 @@ import { useAuth } from './authContext.ts'
 import { getSupabaseClient } from '../../services/supabaseClient.ts'
 import DriverApplicationStatus from '../driver/DriverApplicationStatus.tsx'
 import { toUserFacingError } from '../../services/userFacingErrors.ts'
+
+const DriverRoutePreferences = lazy(() => import('../driver/DriverRoutePreferences.tsx'))
 
 const requiredDriverDocuments = [
   { key: 'ghana_card', label: 'Ghana Card', accept: 'image/jpeg,image/png,application/pdf' },
@@ -157,7 +158,7 @@ function DriverApplication() {
         <h1>Apply to drive with SureSeat</h1>
         <p className="entry-detail">Driver application.</p>
         {snapshot.driverApplicationStatus === 'pending'
-          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><DriverRoutePreferences /></>
+          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><Suspense fallback={<p className="muted" role="status">Loading route preferences…</p>}><DriverRoutePreferences /></Suspense></>
           : <>
               {snapshot.driverApplicationStatus === 'rejected' && <p className="auth-feedback auth-warning" role="status">Your previous application was rejected. Correct your details and submit a new application.</p>}
               {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}

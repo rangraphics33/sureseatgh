@@ -10,6 +10,8 @@ export interface PassengerPaymentHistoryItem {
   amount_minor: number | string
   currency: string
   payment_status: string
+  payment_environment?: string | null
+  payment_method?: string | null
   refund_status: string | null
   created_at: string
 }

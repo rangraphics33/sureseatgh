@@ -67,12 +67,21 @@ function toBookingRecord(row: BookingRow, journeyStatus = row.journey_status): B
 }
 
 export const transportBookingService = {
-  async getBoardingToken(bookingId: string): Promise<string> {
+  async getBoardingCode(bookingId: string): Promise<string> {
     const { data, error } = await getSupabaseClient().rpc('get_my_transport_boarding_token', {
       p_booking_id: bookingId,
     })
     throwOnError(error, 'Could not load boarding pass')
-    if (typeof data !== 'string' || !data) throw new Error('No boarding token was returned.')
+    if (typeof data !== 'string' || !/^[0-9]{4}$/.test(data)) throw new Error('No valid four-digit boarding code was returned.')
+    return data
+  },
+
+  async getBoardingQrToken(bookingId: string): Promise<string> {
+    const { data, error } = await getSupabaseClient().rpc('get_my_transport_boarding_qr_token', {
+      p_booking_id: bookingId,
+    })
+    throwOnError(error, 'Could not load boarding QR code')
+    if (typeof data !== 'string' || !/^QR:[0-9a-f]{48}$/.test(data)) throw new Error('No valid QR boarding pass was returned.')
     return data
   },
 

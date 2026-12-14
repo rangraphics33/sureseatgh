@@ -1,8 +1,10 @@
+import { openPaystack, requireCheckout } from '../../services/transportPayments.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, CheckCircle2, CreditCard, MapPin, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type { Route } from '../../data/routes'
 import { platformService } from '../../services/platform'
 import { transportSubscriptionService } from '../../services/transportSubscriptions.ts'
+import { toUserFacingError } from '../../services/userFacingErrors.ts'
 import {
   applyPaidRouteChange,
   formatGhs,
@@ -56,7 +58,6 @@ type Props = {
   onToast: (message: string) => void
   allowChanges?: boolean
   isPreviewMode: boolean
-  refreshKey?: number
 }
 
 type PendingRouteChange = {
@@ -86,7 +87,12 @@ function isPaymentStatus(value: string): value is PaymentStatus {
   return value === 'pending' || value === 'succeeded' || value === 'failed' || value === 'cancelled'
 }
 
-export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshotChange, onToast, allowChanges = true, isPreviewMode, refreshKey = 0 }: Props) {
+function subscriptionErrorMessage(error: unknown, fallback: string, operation: string) {
+  if (error instanceof Error && /\(Reference [A-F0-9]{12}\)/.test(error.message)) return error.message
+  return toUserFacingError(error, fallback, operation).message
+}
+
+export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshotChange, onToast, allowChanges = true, isPreviewMode }: Props) {
   const availableRoutes = useMemo(
     () => routes.filter((route) => route.published && getRoutePricingStatus(route).valid),
     [routes],
@@ -137,12 +143,6 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
   useEffect(() => {
     onSnapshotChange({ subscription, renewal, payments })
   }, [onSnapshotChange, payments, renewal, subscription])
-
-  useEffect(() => {
-    setSubscription(initialSnapshot.subscription)
-    setRenewal(initialSnapshot.renewal)
-    setPayments(initialSnapshot.payments)
-  }, [initialSnapshot, refreshKey])
 
   useEffect(() => {
     if (!subscription || !renewal
@@ -202,6 +202,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
       setCheckoutBusy(true)
       setPaymentError('')
       try {
+        await requireCheckout()
         const hold = await transportSubscriptionService.createHold({
           idempotencyKey: `SS-SUB-${crypto.randomUUID()}`,
           routeId, pickupIndex, dropoffIndex, period, direction,
@@ -209,14 +210,20 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
         })
         const checkout = await transportSubscriptionService.initialize(hold.subscription_id)
         if (checkout?.authorizationUrl) {
-          window.location.assign(checkout.authorizationUrl)
+          openPaystack(checkout.authorizationUrl)
           return
         }
         const snapshot = await transportSubscriptionService.loadSnapshot()
         onSnapshotChange(snapshot)
-        setPaymentError('Payment has been recorded and is being applied. Refresh shortly to confirm activation.')
+        setPaymentError(checkout?.status === 'succeeded'
+          ? 'Payment verified. Refresh your plan to check coverage.'
+          : 'Check payment history for the latest status before starting another payment.')
       } catch (error) {
-        setPaymentError(error instanceof Error ? error.message : 'Subscription checkout could not be started.')
+        setPaymentError(subscriptionErrorMessage(
+          error,
+          'We couldn’t start your subscription right now. Your existing trips and payments are unaffected. Please try again later.',
+          'subscription-checkout',
+        ))
       } finally {
         setCheckoutBusy(false)
       }
@@ -403,7 +410,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
     } catch (error) {
       setPaymentStatus('failed')
       setPendingChange(null)
-      setPaymentError(error instanceof Error ? `Payment preview failed: ${error.message}` : 'Payment preview failed. Your current subscription remains unchanged.')
+      setPaymentError(subscriptionErrorMessage(error, 'We couldn’t confirm this payment. Your current subscription remains unchanged.', 'subscription-preview-payment'))
     } finally {
       setIsProcessing(false)
     }
@@ -559,7 +566,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
           {pendingChange ? <section className="payment-confirm-box" aria-live="polite">
             <strong>Additional payment required</strong>
             <p>Pay {formatGhs(pendingChange.amount)} for the remaining journeys. Your current subscription remains unchanged until this preview payment reports success.</p>
-            {!isPreviewMode && <p className="payment-safety-note"><ShieldCheck /> Preview payments are disabled in API mode. No route change will be applied.</p>}
+            {!isPreviewMode && <p className="payment-safety-note"><ShieldCheck /> Route changes are temporarily unavailable. Your current route and subscription are unchanged.</p>}
             {isPreviewMode && <>
             <label className="field">Preview payment result
               <select value={paymentOutcome} disabled={isProcessing} onChange={(event) => {
@@ -599,7 +606,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
               <ArrowRight size={17} />
             </button>
           </div>}
-          {!isPreviewMode && !subscription && <p className="preview-note" role="status">Package price and journey count are displayed here; the server rechecks the route fare, schedule, identity eligibility and final amount before Paystack checkout.</p>}
+          {!isPreviewMode && !subscription && <p className="preview-note" role="status">Your package price and journey allowance are shown above. The final amount and eligibility are confirmed before payment.</p>}
           {paymentStatus && !pendingChange && !paymentError && <p className={`payment-result ${paymentStatus}`} role="status">
             {paymentStatus === 'succeeded' ? 'Preview payment succeeded.' : `Payment ${paymentStatus}. Your current subscription was not changed.`}
           </p>}
@@ -607,7 +614,7 @@ export default function SubscriptionScreen({ routes, initialSnapshot, onSnapshot
           {paymentError && <p className="payment-result failed" role="alert">{paymentError}</p>}
           <p className="preview-note">{isPreviewMode
             ? 'Sample standard route fares are illustrative only. Package calculations are for preview; payment confirmation, entitlement and route changes must be verified by the backend.'
-            : 'Subscription state, purchase, payment, and route changes are not connected in live mode. No subscription changes can be made from this screen.'}</p>
+            : 'Your subscription updates after payment is verified. Existing bookings and active trips remain unchanged until confirmation.'}</p>
         </section>
 
         <aside className="subscription-side">

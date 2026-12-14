@@ -46,3 +46,11 @@ test('subscription booking reserves capacity and consumes one package journey at
   assert.match(app, /createSubscriptionBooking/)
   assert.match(app, /Use my active subscription for this eligible journey/)
 })
+
+test('subscription checkout errors show passenger-safe copy instead of local project configuration', () => {
+  assert.match(subscriptionUi, /subscriptionErrorMessage\(error/)
+  assert.match(subscriptionUi, /Your existing trips and payments are unaffected/)
+  assert.match(subscriptionUi, /Your subscription updates after payment is verified/)
+  assert.doesNotMatch(subscriptionUi, /disabled while this app uses the production Supabase project/)
+  assert.doesNotMatch(subscriptionUi, /Subscription state, purchase, payment, and route changes are not connected in live mode/)
+})

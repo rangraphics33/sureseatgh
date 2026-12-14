@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
 import { ArrowRight, BusFront, ClipboardPlus, Clock3, MapPin, Moon, ShieldCheck, Sun, Ticket, UserRound } from 'lucide-react'
 import heroVan from '../assets/a_realistic_high_resolution_png_cutout_of_the_sam.png'
 import type { Route } from '../data/routes'
@@ -31,17 +33,37 @@ const steps = [
   },
 ]
 
+function localDateString() {
+  const date = new Date()
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 10)
+}
+
 export default function LandingPage({ theme, routes, routesLoading, routesError, isPreviewMode, onRetryRoutes, onToggleTheme }: LandingPageProps) {
   // Preview routes are illustrative; keep them out of the public route list until the live route service is connected.
   const publishedRoutes = isPreviewMode ? [] : routes.filter((route) => route.published && getRoutePricingStatus(route).valid)
+  const [selectedRouteId, setSelectedRouteId] = useState('')
+  const [pickupIndex, setPickupIndex] = useState('')
+  const [dropoffIndex, setDropoffIndex] = useState('')
+  const [travelDate, setTravelDate] = useState('')
+  const [departure, setDeparture] = useState<'Morning' | 'Evening'>('Morning')
+  const selectedRoute = publishedRoutes.find((route) => route.id === selectedRouteId)
+
+  function continueToBooking(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selectedRoute) return
+    const selection = new URLSearchParams({ route: selectedRoute.id, pickup: pickupIndex, dropoff: dropoffIndex, date: travelDate, departure })
+    const next = `/passenger/booking?${selection.toString()}`
+    window.location.assign(`/passenger/login?next=${encodeURIComponent(next)}`)
+  }
 
   return (
     <main className="landing-page">
       <section className="landing-hero">
         <header className="landing-header">
-          <a className="landing-brand" href="/" aria-label="SureSeat home">
+          <a className="landing-brand" href="/" aria-label="SureSeat Ghana home">
             <span className="brand-mark">S</span>
-            <span>Sure<span className="brand-gold">Seat</span></span>
+            <span>Sure<span className="brand-gold">Seat</span><span className="brand-country"> Ghana</span></span>
           </a>
           <nav className="landing-nav" aria-label="Main navigation">
             <a href="#how-it-works">How it works</a>
@@ -67,6 +89,13 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
             <span className="landing-eyebrow"><i /> SureSeat Ghana · Greater Accra</span>
             <h1>Your journey, <span>your seat.</span></h1>
             <p>Book a seat for your daily journey. Choose your route, pickup point and destination, then confirm your trip details before you travel.</p>
+            {publishedRoutes.length > 0 && <form className="landing-inline-search" onSubmit={continueToBooking}>
+              <label>Route<select required value={selectedRouteId} onChange={(event) => { setSelectedRouteId(event.target.value); setPickupIndex(''); setDropoffIndex('') }}><option value="">Choose a route</option>{publishedRoutes.map((route) => <option key={route.id} value={route.id}>{route.name}</option>)}</select></label>
+              <label>Pickup<select required disabled={!selectedRoute} value={pickupIndex} onChange={(event) => { setPickupIndex(event.target.value); setDropoffIndex('') }}><option value="">Pickup point</option>{selectedRoute?.stops.slice(0, -1).map((stop, index) => <option key={`${index}-${stop}`} value={index}>{stop}</option>)}</select></label>
+              <label>Destination<select required disabled={pickupIndex === ''} value={dropoffIndex} onChange={(event) => setDropoffIndex(event.target.value)}><option value="">Drop-off point</option>{selectedRoute?.stops.map((stop, index) => index > Number(pickupIndex) && <option key={`${index}-${stop}`} value={index}>{stop}</option>)}</select></label>
+              <div className="landing-search-row"><label>Travel date<input required type="date" min={localDateString()} value={travelDate} onChange={(event) => setTravelDate(event.target.value)} /></label><fieldset><legend>Departure</legend><label><input type="radio" name="landing-departure" checked={departure === 'Morning'} onChange={() => setDeparture('Morning')} />Morning</label><label><input type="radio" name="landing-departure" checked={departure === 'Evening'} onChange={() => setDeparture('Evening')} />Evening</label></fieldset></div>
+              <button className="landing-button landing-button-primary" type="submit">Find a ride <ArrowRight /></button>
+            </form>}
             <div className="landing-hero-actions">
               <a className="landing-button landing-button-primary" href="/passenger/login?next=%2Fpassenger%2Fbooking">
                 Book your seat <ArrowRight />
@@ -85,7 +114,7 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
           <div className="landing-hero-art" aria-label="SureSeat commuter van on a route">
             <div className="landing-art-glow" />
             <div className="landing-route-line"><span /><i /><i /><i /><b /></div>
-            <div className="landing-van-motion"><img src={heroVan} alt="Yellow commuter van" /></div>
+            <div className="landing-van-motion"><img src={heroVan} alt="Yellow commuter van" loading="lazy" decoding="async" /></div>
             <div className="landing-route-label"><span className="landing-live-dot" /> Greater Accra routes</div>
           </div>
         </div>
@@ -165,9 +194,9 @@ export default function LandingPage({ theme, routes, routesLoading, routesError,
       <footer className="landing-footer" id="contact">
         <div className="landing-footer-main">
           <div className="landing-footer-brand">
-            <a className="landing-brand" href="/" aria-label="SureSeat home">
+            <a className="landing-brand" href="/" aria-label="SureSeat Ghana home">
               <span className="brand-mark">S</span>
-              <span>Sure<span className="brand-gold">Seat</span></span>
+              <span>Sure<span className="brand-gold">Seat</span><span className="brand-country"> Ghana</span></span>
             </a>
             <p>SureSeat Ghana helps make everyday journeys across Greater Accra easier to plan.</p>
           </div>

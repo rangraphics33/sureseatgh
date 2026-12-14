@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "SureSeat Ghana",
+  "short_name": "SureSeat",
+  "description": "Plan and book commuter journeys across Ghana.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f2",
+  "theme_color": "#005440",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

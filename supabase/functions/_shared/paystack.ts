@@ -22,20 +22,23 @@ export function getServiceClient(): SupabaseClient {
 
 export function getPaystackSecret(): string {
   const key = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
-  if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) {
-    throw new Error('Configure a valid Paystack test or live secret key.')
-  }
+  const mode = Deno.env.get('PAYSTACK_MODE')
+  const project = new URL(Deno.env.get('SUPABASE_URL') ?? '').hostname
+  const production = project === 'uyvnuvukyvfnklpvbscf.supabase.co'
+  if (!/^sk_(test|live)_[a-zA-Z0-9]{20,}$/.test(key) || mode !== getPaystackDomain(key)
+    || production !== (mode === 'live')) throw new Error('Payment configuration mismatch.')
   return key
 }
 
-export function getPaystackDomain(secret: string): 'test' | 'live' {
-  if (secret.startsWith('sk_test_')) return 'test'
-  if (secret.startsWith('sk_live_')) return 'live'
+export function getPaystackDomain(key: string): 'test' | 'live' {
+  if (key.startsWith('sk_test_')) return 'test'
+  if (key.startsWith('sk_live_')) return 'live'
   throw new Error('Paystack secret key does not identify a supported payment domain.')
 }
 
 export async function verifyPaystackReference(reference: string, secret: string) {
   const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+    redirect: 'error',
     headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(12_000),
   })
@@ -49,10 +52,15 @@ export async function verifyPaystackReference(reference: string, secret: string)
       amount?: number
       currency?: string
       domain?: string
+      channel?: string
     }
   } | null
-  if (!response.ok || !payload?.status || !payload.data) {
+  if (!response.ok || payload?.status !== true || !payload.data) {
     return { found: false as const, providerStatus: null, transaction: null }
+  }
+  if (payload.data.reference !== reference || payload.data.domain !== getPaystackDomain(secret)
+    || !/^\d+$/.test(String(payload.data.id)) || (typeof payload.data.id === 'number' && !Number.isSafeInteger(payload.data.id))) {
+    throw new Error('Invalid verification response.')
   }
   return { found: true as const, providerStatus: payload.data.status ?? null, transaction: payload.data }
 }
@@ -64,6 +72,7 @@ export async function applyVerifiedTransaction(
   providerSaysSuccess: boolean,
 ) {
   if (transaction.reference !== reference) throw new Error('Paystack returned a mismatched payment reference.')
+  if (providerSaysSuccess !== (transaction.status === 'success')) throw new Error('Unexpected provider status.')
   const configuredDomain = getPaystackDomain(getPaystackSecret())
   if (transaction.domain !== configuredDomain) throw new Error('Paystack transaction domain does not match the configured secret key.')
   const { data, error } = await service.rpc('confirm_transport_booking_payment', {
@@ -75,6 +84,16 @@ export async function applyVerifiedTransaction(
     p_provider_says_success: providerSaysSuccess,
   })
   if (error) throw new Error(`Could not update verified booking payment: ${error.message}`)
+  if (providerSaysSuccess) {
+    const table = reference.startsWith('SS-SUB-') ? 'transport_subscription_payment_attempts' : 'transport_payment_attempts'
+    const { error: channelError } = await service.from(table).update({
+      payment_method: transaction.channel && /^[a-z_]{1,32}$/.test(transaction.channel) ? transaction.channel : undefined,
+      verified_amount_minor: Number.isSafeInteger(transaction.amount) ? transaction.amount : null,
+      verified_currency: /^[A-Z]{3}$/.test(transaction.currency ?? '') ? transaction.currency : null,
+    })
+      .eq('provider_reference', reference).eq('provider_domain', configuredDomain).eq('provider_transaction_id', String(transaction.id))
+    if (channelError) throw new Error('Could not record payment channel.')
+  }
   const result = Array.isArray(data) ? data[0] : data
   return result as { payment_status: string; booking_status: string } | null
 }
@@ -86,6 +105,7 @@ export async function applyVerifiedSubscriptionTransaction(
   providerSaysSuccess: boolean,
 ) {
   if (transaction.reference !== reference) throw new Error('Paystack returned a mismatched subscription payment reference.')
+  if (providerSaysSuccess !== (transaction.status === 'success')) throw new Error('Unexpected provider status.')
   const configuredDomain = getPaystackDomain(getPaystackSecret())
   if (transaction.domain !== configuredDomain) throw new Error('Paystack transaction domain does not match the configured secret key.')
   const { data, error } = await service.rpc('confirm_transport_subscription_payment', {
@@ -97,6 +117,16 @@ export async function applyVerifiedSubscriptionTransaction(
     p_provider_says_success: providerSaysSuccess,
   })
   if (error) throw new Error(`Could not update verified subscription payment: ${error.message}`)
+  if (providerSaysSuccess) {
+    const table = reference.startsWith('SS-SUB-') ? 'transport_subscription_payment_attempts' : 'transport_payment_attempts'
+    const { error: channelError } = await service.from(table).update({
+      payment_method: transaction.channel && /^[a-z_]{1,32}$/.test(transaction.channel) ? transaction.channel : undefined,
+      verified_amount_minor: Number.isSafeInteger(transaction.amount) ? transaction.amount : null,
+      verified_currency: /^[A-Z]{3}$/.test(transaction.currency ?? '') ? transaction.currency : null,
+    })
+      .eq('provider_reference', reference).eq('provider_domain', configuredDomain).eq('provider_transaction_id', String(transaction.id))
+    if (channelError) throw new Error('Could not record payment channel.')
+  }
   const result = Array.isArray(data) ? data[0] : data
   return result as { payment_status: string; subscription_status: string } | null
 }
@@ -123,7 +153,8 @@ async function hmacSha512(secret: string, message: Uint8Array) {
 export async function verifyPaystackWebhook(rawBody: Uint8Array, headers: Headers) {
   const currentHeader = headers.get('paystack-signature')
   const signingSecret = Deno.env.get('PAYSTACK_WEBHOOK_SECRET')
-  if (currentHeader && signingSecret?.startsWith('whsec_')) {
+  if (currentHeader !== null) {
+    if (!signingSecret?.startsWith('whsec_')) return false
     const entries = currentHeader.split(',').map((part) => part.trim())
     const timestamp = entries.find((part) => part.startsWith('t='))?.slice(2)
     const versions = entries.filter((part) => part.startsWith('v1=')).map((part) => part.slice(3))
@@ -143,11 +174,21 @@ export async function verifyPaystackWebhook(rawBody: Uint8Array, headers: Header
   }
 
   const legacyHeader = headers.get('x-paystack-signature')
-  const secretKey = Deno.env.get('PAYSTACK_SECRET_KEY')
+  const secretKey = getPaystackSecret()
   if (legacyHeader && secretKey) {
     const expected = await hmacSha512(secretKey, rawBody)
     const supplied = fromHex(legacyHeader)
     return supplied !== null && constantTimeEqual(expected, supplied)
   }
   return false
+}
+
+export function checkoutEnabled() {
+  return Deno.env.get('PAYSTACK_INITIATION_ENABLED') === 'true'
+}
+
+export function trustedCheckout(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const target = new URL(value)
+  return target.origin === 'https://checkout.paystack.com' && !target.username && !target.password && target.pathname.length > 1
 }

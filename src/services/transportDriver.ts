@@ -30,6 +30,8 @@ export interface DriverManifestEntry {
 }
 
 export interface BoardingVerification {
+  responseCode: 'VERIFIED' | 'INVALID_CODE' | 'RATE_LIMITED' | 'ALREADY_BOARDED' | 'BOOKING_UNAVAILABLE' | 'DEPARTURE_UNAVAILABLE' | 'UNAUTHORIZED' | 'TEMPORARILY_UNAVAILABLE'
+  retryAfterSeconds: number
   bookingId: string
   bookingReference: string
   passengerName: string
@@ -44,15 +46,17 @@ export interface BoardingVerification {
 }
 
 interface BoardingVerificationRow {
-  booking_id: string
-  booking_reference: string
-  passenger_name: string
-  passenger_count: number
-  pickup_stop: string
-  dropoff_stop: string
-  payment_status: string
-  booking_status: string
-  boarding_status: JourneyStatus
+  response_code: BoardingVerification['responseCode']
+  retry_after_seconds: number
+  booking_id: string | null
+  booking_reference: string | null
+  passenger_name: string | null
+  passenger_count: number | null
+  pickup_stop: string | null
+  dropoff_stop: string | null
+  payment_status: string | null
+  booking_status: string | null
+  boarding_status: JourneyStatus | null
   eligible: boolean
   reason: string | null
 }
@@ -129,43 +133,48 @@ export const transportDriverService = {
     throwOnError(error, 'Could not open boarding')
   },
 
-  async verifyPassengerCode(code: string): Promise<void> {
-    const { data, error } = await getSupabaseClient().rpc('verify_transport_booking_code', {
-      p_booking_code: code.trim().toUpperCase(),
-    })
-    throwOnError(error, 'Could not verify this booking code')
-    if (!Array.isArray(data) || !data.length) throw new Error('No passenger was boarded. Check the booking code and try again.')
-  },
-
-  async verifyBoardingToken(departureId: string, token: string): Promise<BoardingVerification> {
+  async verifyBoardingCode(departureId: string, token: string): Promise<BoardingVerification> {
     const { data, error } = await getSupabaseClient().rpc('verify_transport_boarding_token', {
       p_departure_id: departureId,
       p_token: token.trim(),
     })
-    throwOnError(error, 'Could not verify boarding token')
+    throwOnError(error, 'Could not verify boarding code')
     const row = Array.isArray(data) ? data[0] as BoardingVerificationRow | undefined : undefined
-    if (!row?.booking_id) throw new Error('No booking was returned for this token.')
+    if (!row?.response_code) throw new Error('Boarding verification is temporarily unavailable. Please try again.')
     return {
-      bookingId: row.booking_id,
-      bookingReference: row.booking_reference,
-      passengerName: row.passenger_name,
-      passengerCount: Number(row.passenger_count),
-      pickupStop: row.pickup_stop,
-      dropoffStop: row.dropoff_stop,
-      paymentStatus: row.payment_status,
-      bookingStatus: row.booking_status,
-      boardingStatus: row.boarding_status,
+      responseCode: row.response_code,
+      retryAfterSeconds: Number(row.retry_after_seconds ?? 0),
+      bookingId: row.booking_id ?? '',
+      bookingReference: row.booking_reference ?? '',
+      passengerName: row.passenger_name ?? '',
+      passengerCount: Number(row.passenger_count ?? 0),
+      pickupStop: row.pickup_stop ?? '',
+      dropoffStop: row.dropoff_stop ?? '',
+      paymentStatus: row.payment_status ?? '',
+      bookingStatus: row.booking_status ?? '',
+      boardingStatus: row.boarding_status ?? 'not_boarded',
       eligible: row.eligible,
       reason: row.reason,
     }
   },
 
-  async confirmBoarding(departureId: string, token: string): Promise<void> {
-    const { error } = await getSupabaseClient().rpc('confirm_transport_boarding', {
+  async getBoardingVerificationStatus(departureId: string): Promise<{ responseCode: string; retryAfterSeconds: number }> {
+    const { data, error } = await getSupabaseClient().rpc('get_transport_boarding_verification_status', {
+      p_departure_id: departureId,
+    })
+    throwOnError(error, 'Could not load boarding verification status')
+    const row = Array.isArray(data) ? data[0] as { response_code: string; retry_after_seconds: number } | undefined : undefined
+    return { responseCode: row?.response_code ?? 'TEMPORARILY_UNAVAILABLE', retryAfterSeconds: Number(row?.retry_after_seconds ?? 0) }
+  },
+
+  async confirmBoarding(departureId: string, token: string): Promise<{ responseCode: string; retryAfterSeconds: number }> {
+    const { data, error } = await getSupabaseClient().rpc('confirm_transport_boarding', {
       p_departure_id: departureId,
       p_token: token.trim(),
     })
     throwOnError(error, 'Could not confirm passenger boarding')
+    const row = Array.isArray(data) ? data[0] as { response_code: string; retry_after_seconds: number } | undefined : undefined
+    return { responseCode: row?.response_code ?? 'TEMPORARILY_UNAVAILABLE', retryAfterSeconds: Number(row?.retry_after_seconds ?? 0) }
   },
 
   async startDeparture(departureId: string): Promise<void> {

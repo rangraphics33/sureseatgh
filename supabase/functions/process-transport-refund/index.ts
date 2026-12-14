@@ -1,11 +1,6 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { corsHeaders, getServiceClient, jsonResponse } from '../_shared/paystack.ts'
+import { getPaystackSecret, getPaystackDomain, corsHeaders, getServiceClient, jsonResponse } from '../_shared/paystack.ts'
 
-function getPaystackSecret() {
-  const key = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
-  if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) throw new Error('Paystack credentials are not configured.')
-  return key
-}
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -28,7 +23,9 @@ Deno.serve(async (request) => {
 
     const secret = getPaystackSecret()
     const service = getServiceClient()
-    const expectedDomain = secret.startsWith('sk_test_') ? 'test' : 'live'
+    const expectedDomain = getPaystackDomain(secret)
+    const config = await getServiceClient().rpc('transport_payment_environment')
+    if (config.error || config.data !== expectedDomain) throw new Error('Payment environment unavailable.')
     const { data: preflight, error: preflightError } = await service.from('transport_refunds')
       .select('provider_domain,currency,amount_minor,status').eq('id', body.refundId).maybeSingle()
     if (preflightError || !preflight) return jsonResponse(404, { error: 'Refund request not found.' })
@@ -52,7 +49,7 @@ Deno.serve(async (request) => {
         amount: Number(refund.amount_minor),
         currency: 'GHS',
         customer_note: String(refund.reason).slice(0, 500),
-        merchant_note: `SureSeat test refund ${body.refundId}`,
+        merchant_note: `SureSeat ${expectedDomain} refund ${body.refundId}`,
         reference: refund.provider_refund_reference,
       }),
       signal: AbortSignal.timeout(12_000),
@@ -93,8 +90,7 @@ Deno.serve(async (request) => {
       return jsonResponse(202, { status: 'processing', message: 'Paystack received the refund request; status synchronization is pending.' })
     }
     return jsonResponse(200, { status: payload.data.status ?? 'pending' })
-  } catch (error) {
-    console.error('process-transport-refund failed', error instanceof Error ? error.message : 'unknown error')
+  } catch {
     return jsonResponse(503, { error: 'Refund processing is temporarily unavailable. Check the refund status before retrying.' })
   }
 })
