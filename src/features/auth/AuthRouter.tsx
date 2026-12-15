@@ -1,3 +1,6 @@
+import { CorporateServices,ManagerLink,WorkPortal } from '../../WorkPortal.tsx'
+import {Enrollment} from './Enrollment.tsx'
+import {ghPhone,splitName} from '../../services/contact.ts'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ArrowRight, ShieldCheck } from 'lucide-react'
@@ -62,22 +65,24 @@ function WorkspacePicker() {
     <main className="entry-page">
       <div className="entry-content">
         <p className="eyebrow">SURESEAT ACCOUNT</p>
-        <h1>Choose a workspace</h1>
-        <p className="entry-detail">Workspace selection.</p>
+        <h1>Choose a workspace</h1><ManagerLink/>
+        <p className="entry-detail">Choose how you want to use SureSeat today.</p>
         {isAccountRestricted(snapshot.profile) && <VerificationNotice />}
         <div className="entry-choices">
           {workspaces.map((workspace) => (
             <a className="panel entry-choice" key={workspace} href={paths[workspace]}>
               <span className="entry-icon"><ShieldCheck /></span>
-              <span className="entry-choice-copy"><strong>{workspace} workspace</strong><small>{descriptions[workspace]}</small></span>
+              <span className="entry-choice-copy"><strong>Continue as {workspace}</strong><small>{descriptions[workspace]}</small></span>
               <ArrowRight />
             </a>
           ))}
+          {snapshot.profile.account_status==='active'&&snapshot.roles.every(r=>r==='passenger'||r==='driver') && <a className="button button-secondary" href="/workspace?enroll=1">{snapshot.roles.includes('passenger')?'Profile and services':'Register as passenger'}</a>}
+          {snapshot.driverApplicationStatus==='pending'&&<a className="button button-secondary" href="/driver/overview">View pending application</a>}
           {workspaces.length === 0 && <p className="auth-feedback auth-error" role="alert">No approved workspace is assigned. If you have applied to become a Driver, check the application status below.</p>}
         </div>
         {snapshot.driverApplicationStatus && <p className="entry-preview-note">Driver application: <strong>{snapshot.driverApplicationStatus}</strong>{snapshot.driverApplicationStatus !== 'approved' && <> · <a href="/driver-application">View application</a></>}</p>}
         {signOutError && <p className="auth-feedback auth-error" role="alert">{signOutError}</p>}
-        <div className="auth-links"><a href="/driver-application">Apply to become a Driver</a><button type="button" className="text-button" onClick={() => {
+        <div className="auth-links">{snapshot.roles.includes('passenger')&&!snapshot.roles.includes('driver')&&!snapshot.driverApplicationStatus&&<a href="/driver-application">Apply to become a Driver</a>}<button type="button" className="text-button" onClick={() => {
           const hasAdminAccess = snapshot.roles.includes('super_admin')
             || (snapshot.permissions.length > 0 && snapshot.roles.some((role) => ['administrator', 'department_admin', 'staff'].includes(role)))
           const hasDriverAccess = snapshot.roles.includes('driver')
@@ -156,9 +161,10 @@ function DriverApplication() {
       <div className="entry-content">
         <p className="eyebrow">DRIVER APPLICATION</p>
         <h1>Apply to drive with SureSeat</h1>
-        <p className="entry-detail">Driver application.</p>
+        <p className="entry-detail">Add your vehicle, route and documents for review.</p>
+        <div className="auth-links">{!snapshot.roles.includes('passenger')&&<a href="/workspace?enroll=1">Register as passenger</a>}<button className="text-button" onClick={()=>void getSupabaseClient().auth.signOut({scope:'local'}).then(()=>window.location.replace('/'))}>Sign out</button></div>
         {snapshot.driverApplicationStatus === 'pending'
-          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Passenger access remains available.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><Suspense fallback={<p className="muted" role="status">Loading route preferences…</p>}><DriverRoutePreferences /></Suspense></>
+          ? <><p className="auth-feedback auth-warning" role="status">Your application is pending administrator approval. Driver operations are locked until approval.</p><a className="button button-primary" href="/driver/overview">View Driver Dashboard <ArrowRight /></a><p className="entry-preview-note">You can still update your working route while your application is pending. Active driver operations remain locked until approval.</p><Suspense fallback={<p className="muted" role="status">Loading route preferences…</p>}><DriverRoutePreferences /></Suspense></>
           : <>
               {snapshot.driverApplicationStatus === 'rejected' && <p className="auth-feedback auth-warning" role="status">Your previous application was rejected. Correct your details and submit a new application.</p>}
               {error && <p className="auth-feedback auth-error" role="alert">{error}</p>}
@@ -296,11 +302,14 @@ export default function AuthRouter() {
         window.location.replace(allowedReturn && requested ? requested : fallbackPath)
         return
       }
+      if(snapshot?.roles.includes('driver')&&snapshot.roles.includes('passenger')&&!safeReturnTo){window.location.replace('/workspace');return}
       const portalPath = resolvedAuthRoute ? portalHome[portal] : null
       window.location.replace(portalPath && snapshot && canAccessWorkspacePath(portalPath, snapshot) ? portalPath : '/workspace')
     }
   }, [canOpenPortalAfterAuth, mode, pathname, portal, resolvedAuthRoute, safeReturnTo, snapshot, status])
 
+  if(pathname==='/corporate')return <CorporateServices/>
+  if(pathname==='/company'&&mode==='supabase'&&snapshot&&status==='authenticated')return <main className="work-public"><a href="/workspace">← Switch Workspace</a><WorkPortal scope="manage"/></main>
   if (callbackError && status !== 'authenticated') return <AccessMessage
     title="Google sign-in did not finish"
     detail="Sign-in could not finish. Return to the sign-in page and try again."
@@ -315,6 +324,7 @@ export default function AuthRouter() {
   }
 
   if (status === 'loading') return null
+  if(status==='authenticated' && snapshot && !snapshot.roles.length && portal!=='admin' && ['register','login'].includes(resolvedAuthRoute?.kind??''))return snapshot.driverApplicationStatus||snapshot.profile.driver_started_at?<DriverApplication/>:<Enrollment/>
   if (resolvedAuthRoute) {
     return <AuthScreen kind={resolvedAuthRoute.kind as AuthScreenKind} returnTo={safeReturnTo} portal={portal} />
   }
@@ -332,6 +342,11 @@ export default function AuthRouter() {
   if (!snapshot) return <AuthFailure />
 
   if (pathname === '/accept-invitation') return <AcceptStaffInvitation />
+  const personal=snapshot.roles.every(r=>r==='passenger'||r==='driver')
+  const needsService=!snapshot.roles.length&&!snapshot.driverApplicationStatus&&!snapshot.profile.driver_started_at
+  const incomplete=!splitName(snapshot.profile.full_name)[1]||!ghPhone(snapshot.profile.phone??'')||!snapshot.profile.phone?.startsWith('+233')
+  if(personal && snapshot.profile.account_status==='active' && (needsService || (pathname==='/workspace'&&query.has('enroll')) || (incomplete && ['/passenger/booking','/passenger/my-subscription','/driver-application'].includes(pathname))))return <Enrollment/>
+  if (pathname === '/workspace' && !snapshot.roles.length && (snapshot.driverApplicationStatus||snapshot.profile.driver_started_at))return <DriverApplication/>
   if (pathname === '/workspace') return <WorkspacePicker />
   if (pathname === '/driver-application') return <DriverApplication />
   if (pathname === '/driver-application-submitted') {

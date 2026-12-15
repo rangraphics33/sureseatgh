@@ -133,3 +133,30 @@ for(const sub of [true,false]) test('production callback for '+(sub?'plans':'tri
   assert.equal(response.status,200)
   assert.equal(callback,production.APP_BASE_URL+(sub?'/passenger/my-subscription?subscription_payment=return':'/passenger/my-trips?payment=return'))
 })
+
+for(const scenario of ['new','update','mismatch','outage','unchanged']) test('customer sync '+scenario,async()=>{
+ const calls=[]
+ const data={email:'a@example.invalid',first_name:'A',last_name:'B',phone:'+233241234567'}
+ const service={rpc:(name,args)=>({abortSignal:()=>{
+  assert.equal(name,'transport_customer')
+  assert.equal(args.p_user,id)
+  return {data}
+ }})}
+ const fetch=async(url,init)=>{
+  calls.push([url,init])
+  if(scenario==='outage')throw Error()
+  if(scenario==='new'&&calls.length===1)return {status:404}
+  return {ok:true,json:async()=>({status:true,data:{...data,first_name:scenario==='unchanged'?'A':'Old',domain:scenario==='mismatch'?'live':'test',customer_code:'CUS_123'}})}
+ }
+ const sync=new Function('fetch',stripTypeScriptTypes(shared)+'\nreturn syncCustomer')(fetch)
+ const ok=await sync(service,env.PAYSTACK_SECRET_KEY,id,data.email)
+ assert.equal(ok,!['outage','mismatch'].includes(scenario))
+ assert.equal(calls.length,['new','update'].includes(scenario)?2:1)
+ if(calls[1]){
+  const [url,init]=calls[1]
+  assert.equal(init.method,scenario==='new'?'POST':'PUT')
+  assert.equal(url,'https://api.paystack.co/customer'+(scenario==='new'?'':'/CUS_123'))
+  const {email,...fields}=data
+  assert.deepEqual(JSON.parse(init.body),scenario==='new'?{...fields,email}:fields)
+ }
+})

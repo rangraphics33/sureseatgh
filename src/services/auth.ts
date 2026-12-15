@@ -1,3 +1,4 @@
+import {ghPhone,splitName} from './contact.ts'
 import type { Session, User } from '@supabase/supabase-js'
 import { getSupabaseClient } from './supabaseClient.ts'
 import type { SureSeatRole } from '../features/auth/access.ts'
@@ -77,6 +78,7 @@ export interface AuthProfile {
   full_name: string | null
   phone: string | null
   avatar_path: string | null
+  driver_started_at?:string|null
   account_status: 'active' | 'restricted'
   verification_deadline_at: string
   identity_verified_at: string | null
@@ -158,7 +160,8 @@ export const sureSeatAuth = {
 
   async updateOwnProfile(input: { fullName: string; phone: string }) {
     const fullName = input.fullName.trim()
-    const phone = input.phone.trim()
+    const phone = ghPhone(input.phone)
+    if(!phone || !splitName(fullName)[1]) throw new Error('Enter first and last names and a Ghana phone number.')
     if (!fullName || fullName.length > 120) throw new Error('Enter a name between 1 and 120 characters.')
     if (phone.length > 30 || (phone && (!/^\+?[0-9\s().-]+$/.test(phone) || phone.replace(/\D/g, '').length < 7 || phone.replace(/\D/g, '').length > 15))) {
       throw new Error('Enter a valid phone number with 7 to 15 digits.')
@@ -248,6 +251,7 @@ export const sureSeatAuth = {
       email: email.trim().toLowerCase(),
       password,
     })
+    if(error?.code==='email_not_confirmed') throw new Error('email_not_confirmed')
     throwOnSupabaseError(error, 'Could not sign in')
     return data
   },
@@ -456,7 +460,7 @@ export const sureSeatAuth = {
     }
 
     const roles = [...new Set((rolesResult.data ?? []).map((row) => assertRole(row.role)))]
-    if (!roles.length) throw new Error('No SureSeat role is assigned to this account.')
+
 
     const { data: verificationData, error: verificationError } = await client
       .from('identity_verifications')
@@ -480,6 +484,11 @@ export const sureSeatAuth = {
       permissions = [...new Set((data ?? []).map((row) => row.permission_code))]
     }
 
+    if(!roles.length){
+      const {data,error}=await client.from('profiles').select('driver_started_at').eq('id',user.id).single()
+      throwOnSupabaseError(error,'Could not load registration status')
+      profile.driver_started_at=data?.driver_started_at
+    }
     let driverApplicationStatus: VerificationStatus | null = null
     if (roles.includes('driver')) {
       const { data, error } = await client.from('driver_applications')

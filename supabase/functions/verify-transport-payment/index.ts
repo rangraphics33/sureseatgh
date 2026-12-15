@@ -31,7 +31,7 @@ Deno.serve(async (request) => {
     const hasReference = typeof body.reference === 'string' && /^SS-[a-z0-9-]{20,80}$/i.test(body.reference)
     if ((!validId && !hasReference) || (id !== undefined && !validId) || (body.reference !== undefined && !hasReference))
       return jsonResponse(400, {error: 'Invalid payment identifier.'})
-    let query = service.from('transport_payment_attempts').select('provider_reference,payment_environment,status')
+    let query = service.from('transport_payment_attempts').select('provider_reference,payment_environment,status,booking_id')
       .eq('passenger_user_id', userResult.user.id)
     if (validId) query = query.eq('booking_id', id)
     if (hasReference) query = query.eq('provider_reference', body.reference)
@@ -54,7 +54,7 @@ Deno.serve(async (request) => {
       return jsonResponse(200, {reference, status:'failed', bookingStatus:'pending_payment'})
     }
     const result = await applyVerifiedTransaction(service, reference, verified.transaction, true)
-    return jsonResponse(200, {reference, status: result?.payment_status ?? 'pending', bookingStatus: result?.booking_status})
+    return jsonResponse(200, {reference, status: result?.payment_status ?? 'pending', bookingId: attempt.booking_id, bookingStatus: result?.booking_status})
   } catch {
     return jsonResponse(503, {error: 'Check payment status again before paying.'})
   }

@@ -25,5 +25,5 @@ test('driver manual entry is numeric and capped at four digits while the passeng
   assert.match(workspace, /inputMode="numeric" pattern="\[0-9\]\{4\}" maxLength=\{4\}/)
   assert.match(workspace, /setBoardingCode\(event\.target\.value\.replace\(\/\[\^0-9\]\/g, ''\)\.slice\(0, 4\)\)/)
   assert.match(workspace, /four-digit boarding code/i)
-  assert.match(app, /boarding-code" aria-label="Four-digit boarding code"/)
+  assert.match(app, /boardingCode\.split\(''\)\.map/)
 })

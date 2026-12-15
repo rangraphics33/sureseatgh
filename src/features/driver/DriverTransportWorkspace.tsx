@@ -1,3 +1,4 @@
+import {getSupabaseClient as tripClient} from '../../services/supabaseClient.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Bus, CalendarDays, Check, CheckCircle2, FileCheck2, Navigation, RotateCcw, Ticket, UserRound } from 'lucide-react'
 import { SectionSkeleton } from '../../components/Skeleton'
@@ -190,6 +191,14 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
     await runAction(() => transportDriverService.openBoarding(departure.id), 'Boarding is open for this departure.')
   }
 
+  async function finishDeparture(id:string){
+    if(!window.confirm('Close this departure? Check that everyone has left the vehicle.'))return
+    await runAction(async()=>{
+      const {error}=await tripClient().rpc('finish_public_departure',{p_departure_id:id})
+      if(error)throw new Error('Resolve outstanding journeys and payment holds before closing the departure.')
+    },'Departure completed.')
+  }
+
   async function startDeparture(departure: DriverDeparture) {
     await runAction(() => transportDriverService.startDeparture(departure.id), 'Trip started. Passenger boarding and journey updates are active.')
   }
@@ -267,8 +276,9 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
         </div>}
 
         {selectedDeparture && <div className="panel">
+          {selectedDeparture?.status==='in_progress'&&<div className="button-row"><p>Confirm drop-offs only while safely parked.</p><button className="button button-secondary" disabled={saving||manifestLoading||manifest.some(p=>['boarded','completion_requested'].includes(p.journeyStatus))} onClick={()=>void finishDeparture(selectedDeparture.id)}>Complete departure</button></div>}
           <div className="panel-heading"><h2>Passenger manifest</h2><span className="status-pill">{manifest.length}</span></div>
-          {manifestLoading ? <p className="muted" role="status">Loading passenger manifest…</p> : manifest.length ? <div className="table-scroll"><table><thead><tr><th>Passenger</th><th>Pickup</th><th>Drop-off</th><th>Journey</th>{section === 'Active Trip' && <th>Action</th>}</tr></thead><tbody>{manifest.map((passenger) => <tr key={passenger.bookingId}><td>{passenger.passengerName}</td><td>{passenger.pickupStop}</td><td>{passenger.dropoffStop}</td><td><span className="status-pill">{passenger.journeyStatus.replaceAll('_', ' ')}</span></td>{section === 'Active Trip' && <td>{passenger.journeyStatus === 'completion_requested' ? <button className="button button-secondary" type="button" disabled={saving} onClick={() => void confirmCompletion(passenger)}>Confirm passenger is off-board</button> : passenger.journeyStatus === 'completed' ? 'Completed' : passenger.journeyStatus === 'boarded' ? 'On board' : 'Waiting to board'}</td>}</tr>)}</tbody></table></div> : <div className="empty-state"><Ticket /><h3>No confirmed passengers yet</h3><p>Confirmed paid bookings will appear here, ordered by pickup stop.</p></div>}
+          {manifestLoading ? <p className="muted" role="status">Loading passenger manifest…</p> : manifest.length ? <div className="table-scroll"><table><thead><tr><th>Passenger</th><th>Pickup</th><th>Drop-off</th><th>Journey</th>{section === 'Active Trip' && <th>Action</th>}</tr></thead><tbody>{[...manifest].sort((a,b)=>section==='Active Trip'?a.dropoffStop.localeCompare(b.dropoffStop):0).map((passenger) => <tr key={passenger.bookingId}><td>{passenger.passengerName}</td><td>{passenger.pickupStop}</td><td>{passenger.dropoffStop}</td><td><span className="status-pill">{passenger.journeyStatus.replaceAll('_', ' ')}</span></td>{section === 'Active Trip' && <td>{passenger.journeyStatus === 'completion_requested' ? <button className="button button-secondary" type="button" disabled={saving} onClick={() => void confirmCompletion(passenger)}>Confirm drop-off</button> : passenger.journeyStatus === 'completed' ? 'Completed' : passenger.journeyStatus === 'boarded' ? 'On board' : 'Waiting to board'}</td>}</tr>)}</tbody></table></div> : <div className="empty-state"><Ticket /><h3>No confirmed passengers yet</h3><p>Confirmed paid bookings will appear here, ordered by pickup stop.</p></div>}
           <p className="muted">Board only passengers who present a valid booking code. Confirm a completion request after the passenger has left the vehicle.</p>
         </div>}
       </>}

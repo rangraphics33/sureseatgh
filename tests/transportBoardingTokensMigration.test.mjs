@@ -39,7 +39,7 @@ test('boarding confirmation rechecks eligibility under row locks and writes the 
   assert.match(workspace, /Scan QR code/)
   assert.match(workspace, /Camera permission was denied/)
   assert.match(workspace, /Confirm boarding/)
-  assert.match(app, /QRCode\.toDataURL/)
+  assert.match(app, /QRCode\.toString\(qrToken, .*type:'svg'/)
 })
 
 test('audit follow-ups guard preview sign-out, render driver notifications, wire support requests, and expose 404 state', () => {

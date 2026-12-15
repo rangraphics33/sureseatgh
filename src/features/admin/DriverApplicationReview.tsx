@@ -116,6 +116,11 @@ export default function DriverApplicationReview() {
           <div>
             <p className="eyebrow">DRIVER ONBOARDING</p>
             <h2>Pending applications</h2>
+            {!loading && !loadError && applications.length>0 && <div className="review-counts" role="status">
+              <span>{applications.length} awaiting review</span>
+              <span>{applications.filter(application=>hasRequiredDocuments(application)).length} with all documents</span>
+              <span>{applications.filter(application=>!hasRequiredDocuments(application)).length} incomplete</span>
+            </div>}
             <p className="muted">Review all five required documents before recording a decision.</p>
           </div>
           <button type="button" className="button button-secondary" onClick={() => void loadApplications()} disabled={loading}>

@@ -1,3 +1,4 @@
+import {VerifyEmail} from './Enrollment.tsx'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react'
@@ -47,6 +48,7 @@ export default function AuthScreen({
   portal?: AuthPortal
 }) {
   const { mode, signIn, signInWithGoogle, signUp, requestPasswordReset, updatePassword, signOut } = useAuth()
+  const [verify,setVerify]=useState(false)
   const [email, setEmail] = useState('')
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
@@ -77,6 +79,10 @@ export default function AuthScreen({
       if (kind === 'login') {
         if (portal === 'admin') setAuthSessionPersistence(rememberMe)
         const snapshot = await signIn(email, password)
+        if(portal!=='admin' && (!snapshot.roles.length || !canSignInToPortal(portal,snapshot) && snapshot.roles.includes('driver') || snapshot.roles.includes('driver')&&snapshot.roles.includes('passenger')&&!returnTo)){
+          window.location.assign('/workspace')
+          return
+        }
         const passengerCanContinueToDriverApplication = portal === 'driver'
           && snapshot.roles.includes('passenger')
           && !snapshot.roles.includes('driver')
@@ -95,6 +101,7 @@ export default function AuthScreen({
         if (snapshot) {
           window.location.assign(getPostAuthPath(signupReturnTo, snapshot, portal))
         } else {
+          setVerify(true)
           setNotice(portal === 'driver'
             ? 'Driver account created. Confirm your email to continue to the Driver application.'
             : 'Account created. Check your email to confirm the address, then sign in.')
@@ -111,6 +118,7 @@ export default function AuthScreen({
         setNotice('Your password has been updated. You can continue to your workspace.')
       }
     } catch (submitError) {
+      if(portal!=='admin' && submitError instanceof Error && submitError.message==='email_not_confirmed'){setVerify(true);return}
       setError(toUserFacingError(submitError, 'We could not complete your request. Check your details and try again.', 'auth-form').message)
     } finally {
       setBusy(false)
@@ -148,6 +156,7 @@ export default function AuthScreen({
     ? '/driver/login?next=%2Fdriver-application'
     : `/${portal}/login${returnQuery}`
 
+  if(verify)return <VerifyEmail email={email.trim()} back={()=>setVerify(false)}/>
   if (kind === 'preview' || mode === 'preview') {
     return (
       <main className="auth-page">

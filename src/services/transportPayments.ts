@@ -10,6 +10,7 @@ interface InitializePaymentResponse {
 
 interface VerifyPaymentResponse {
   status: 'not_started' | 'initializing' | 'checkout_ready' | 'succeeded' | 'failed' | 'succeeded_unapplied' | 'review_required' | 'pending'
+  bookingId?:string
   bookingStatus: string
   error?: string
 }

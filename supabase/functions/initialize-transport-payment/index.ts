@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { getPaystackDomain, applyVerifiedTransaction, checkoutEnabled, trustedCheckout, corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference } from '../_shared/paystack.ts'
+import { syncCustomer, getPaystackDomain, applyVerifiedTransaction, checkoutEnabled, trustedCheckout, corsHeaders, getPaystackSecret, getServiceClient, jsonResponse, verifyPaystackReference } from '../_shared/paystack.ts'
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -64,6 +64,11 @@ Deno.serve(async (request) => {
       p_provider_reference: reference, p_authorization_url: payload.data.authorization_url,
     })
     if (saveError) throw saveError
+    const sync = syncCustomer(service,secret,userResult.user.id,userResult.user.email).then(ok=>{
+      if(!ok)console.warn('Customer sync pending. Retry on next checkout.')
+    })
+    if(typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(sync)
+    else await sync
     return jsonResponse(200, {authorizationUrl: payload.data.authorization_url, reference})
   } catch {
     return jsonResponse(503, {error: 'Check payment status again before paying.'})

@@ -192,3 +192,28 @@ export function trustedCheckout(value: unknown): value is string {
   const target = new URL(value)
   return target.origin === 'https://checkout.paystack.com' && !target.username && !target.password && target.pathname.length > 1
 }
+
+// A single bounded reconciliation per new checkout. Never retry initialization here.
+export async function syncCustomer(service: SupabaseClient, secret:string, userId:string, email:string) {
+  const signal=AbortSignal.timeout(3500)
+  const headers={Authorization:'Bearer '+secret,'Content-Type':'application/json'}
+  const base='https://api.paystack.co/customer'
+  try {
+    const request=service.rpc('transport_customer',{p_user:userId})
+    const {data,error}=await request.abortSignal(signal)
+    if(error || data?.email!==email || !data.first_name || !data.last_name || !/^\+233[235]\d{8}$/.test(data.phone))return false
+    const fields={first_name:data.first_name,last_name:data.last_name,phone:data.phone}
+    const response=await fetch(base+'/'+encodeURIComponent(email),{headers,signal,redirect:'error'})
+    if(response.status===404){
+      const created=await fetch(base,{headers,signal,method:'POST',redirect:'error',body:JSON.stringify({...fields,email})})
+      return created.ok && (await created.json()).status===true
+    }
+    if(!response.ok)return false
+    const result=await response.json()
+    const record=result.data
+    if(!result.status || record?.email!==email || record.domain!==getPaystackDomain(secret) || !/^CUS_[a-zA-Z0-9]+$/.test(record.customer_code))return false
+    if(record.first_name===fields.first_name && record.last_name===fields.last_name && record.phone===fields.phone)return true
+    const updated=await fetch(base+'/'+record.customer_code,{headers,signal,method:'PUT',redirect:'error',body:JSON.stringify(fields)})
+    return updated.ok && (await updated.json()).status===true
+  }catch{return false}
+}

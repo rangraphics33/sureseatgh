@@ -26,11 +26,10 @@ test('passenger home search carries route, pickup, destination, date and daypart
   assert.match(app, /selectedRoute\?\.stops\.slice\(0, -1\)/)
 })
 
-test('public landing search hands its selection to sign-in and hydrates the booking form', () => {
+test('public landing has no search form and authenticated booking preserves deep links', () => {
   const landing = readFileSync(new URL('../src/components/LandingPage.tsx', import.meta.url), 'utf8')
-  assert.match(landing, /className="landing-inline-search" onSubmit=\{continueToBooking\}/)
-  assert.match(landing, /new URLSearchParams\(\{ route: selectedRoute\.id, pickup: pickupIndex, dropoff: dropoffIndex, date: travelDate, departure \}\)/)
-  assert.match(landing, /\/passenger\/login\?next=\$\{encodeURIComponent\(next\)\}/)
+  assert.doesNotMatch(landing, /landing-inline-search|continueToBooking|<form/)
+  assert.ok(landing.includes('/passenger/register') && landing.includes('/driver/register'))
   assert.match(app, /readStopIndexParam\('pickup'\)/)
   assert.match(app, /readStopIndexParam\('dropoff'\)/)
   assert.match(app, /get\('departure'\) === 'Evening'/)
