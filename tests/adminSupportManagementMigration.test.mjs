@@ -23,3 +23,12 @@ test('contact updates are permission checked and audited; reset authority is not
   assert.match(migration, /revoke all on function public\.admin_update_person_contact\(uuid, text, text, text\) from public, anon/i)
   assert.doesNotMatch(migration, /update auth\.users|set encrypted_password|service_role/i)
 })
+
+test('person detail migration explicitly returns text without replacing the access checks', () => {
+  const fix = readFileSync(new URL('../supabase/migrations/20261217090000_admin_person_email_type.sql', import.meta.url), 'utf8')
+  assert.match(fix, /pg_get_functiondef\('public.admin_get_transport_person_detail/)
+  assert.ok(migration.includes('select p.id, u.email, p.full_name'))
+  assert.ok(fix.includes('select p.id, u.email::text, p.full_name'))
+  assert.match(fix, /execute replace\(original, before_cast, after_cast\)/)
+  assert.doesNotMatch(fix, /grant execute|drop function/i)
+})

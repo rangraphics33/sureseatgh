@@ -17,7 +17,8 @@ function formatDateTime(date: string, time: string) {
     : `${value.toLocaleDateString('en-GH', { dateStyle: 'medium' })} · ${daypart}`
 }
 
-export default function DriverTransportWorkspace({ section, onNavigate }: {
+export default function DriverTransportWorkspace({ section, onNavigate, restricted }: {
+  restricted: boolean
   section: DriverSection
   onNavigate: (section: string) => void
 }) {
@@ -276,9 +277,13 @@ export default function DriverTransportWorkspace({ section, onNavigate }: {
         </div>}
 
         {selectedDeparture && <div className="panel">
-          {selectedDeparture?.status==='in_progress'&&<div className="button-row"><p>Confirm drop-offs only while safely parked.</p><button className="button button-secondary" disabled={saving||manifestLoading||manifest.some(p=>['boarded','completion_requested'].includes(p.journeyStatus))} onClick={()=>void finishDeparture(selectedDeparture.id)}>Complete departure</button></div>}
+          {restricted && selectedDeparture?.status === 'in_progress' && <div className="fleet-feedback fleet-error" role="status">
+            <p>Account restricted. Check Ghana Card verification in Driver Profile before confirming drop-offs or closing this departure. Reload after approval. If already verified, contact support.</p>
+            <button type="button" className="button button-secondary" onClick={() => onNavigate('Driver Profile')}>Open Driver Profile</button>
+          </div>}
+          {selectedDeparture?.status==='in_progress'&&<div className="button-row"><p>Confirm drop-offs only while safely parked.</p><button className="button button-secondary" disabled={restricted||saving||manifestLoading||manifest.some(p=>['boarded','completion_requested'].includes(p.journeyStatus))} onClick={()=>void finishDeparture(selectedDeparture.id)}>Complete departure</button></div>}
           <div className="panel-heading"><h2>Passenger manifest</h2><span className="status-pill">{manifest.length}</span></div>
-          {manifestLoading ? <p className="muted" role="status">Loading passenger manifest…</p> : manifest.length ? <div className="table-scroll"><table><thead><tr><th>Passenger</th><th>Pickup</th><th>Drop-off</th><th>Journey</th>{section === 'Active Trip' && <th>Action</th>}</tr></thead><tbody>{[...manifest].sort((a,b)=>section==='Active Trip'?a.dropoffStop.localeCompare(b.dropoffStop):0).map((passenger) => <tr key={passenger.bookingId}><td>{passenger.passengerName}</td><td>{passenger.pickupStop}</td><td>{passenger.dropoffStop}</td><td><span className="status-pill">{passenger.journeyStatus.replaceAll('_', ' ')}</span></td>{section === 'Active Trip' && <td>{passenger.journeyStatus === 'completion_requested' ? <button className="button button-secondary" type="button" disabled={saving} onClick={() => void confirmCompletion(passenger)}>Confirm drop-off</button> : passenger.journeyStatus === 'completed' ? 'Completed' : passenger.journeyStatus === 'boarded' ? 'On board' : 'Waiting to board'}</td>}</tr>)}</tbody></table></div> : <div className="empty-state"><Ticket /><h3>No confirmed passengers yet</h3><p>Confirmed paid bookings will appear here, ordered by pickup stop.</p></div>}
+          {manifestLoading ? <p className="muted" role="status">Loading passenger manifest…</p> : manifest.length ? <div className="table-scroll"><table><thead><tr><th>Passenger</th><th>Pickup</th><th>Drop-off</th><th>Journey</th>{section === 'Active Trip' && <th>Action</th>}</tr></thead><tbody>{[...manifest].sort((a,b)=>section==='Active Trip'?a.dropoffStop.localeCompare(b.dropoffStop):0).map((passenger) => <tr key={passenger.bookingId}><td>{passenger.passengerName}</td><td>{passenger.pickupStop}</td><td>{passenger.dropoffStop}</td><td><span className="status-pill">{passenger.journeyStatus.replaceAll('_', ' ')}</span></td>{section === 'Active Trip' && <td>{passenger.journeyStatus === 'completion_requested' ? <button className="button button-secondary" type="button" disabled={saving || restricted} onClick={() => void confirmCompletion(passenger)}>Confirm drop-off</button> : passenger.journeyStatus === 'completed' ? 'Completed' : passenger.journeyStatus === 'boarded' ? 'On board' : 'Waiting to board'}</td>}</tr>)}</tbody></table></div> : <div className="empty-state"><Ticket /><h3>No confirmed passengers yet</h3><p>Confirmed paid bookings will appear here, ordered by pickup stop.</p></div>}
           <p className="muted">Board only passengers who present a valid booking code. Confirm a completion request after the passenger has left the vehicle.</p>
         </div>}
       </>}

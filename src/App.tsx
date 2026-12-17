@@ -1121,7 +1121,7 @@ function App() {
       return <><PageTitle eyebrow="DRIVER · APPROVAL REQUIRED" title={section} detail="Your Driver workspace remains available while the application is reviewed." /><div className="panel"><h2>This feature will become available after your driver application has been approved.</h2><p className="muted">Your application is pending review. Active departures, passenger manifests, Boarding Gate operations and trip controls remain locked. You can still view your application dashboard and notifications.</p><button className="button button-primary" type="button" onClick={() => navigate('Overview')}>Return to application dashboard</button></div></>
     }
     if (authMode === 'supabase' && ['Overview', 'Assigned Trips', 'Passenger Manifest', 'Active Trip', 'Boarding Gate'].includes(section)) {
-      return <DriverTransportWorkspace section={section as DriverSection} onNavigate={navigate} />
+      return <DriverTransportWorkspace restricted={authSnapshot?.profile.account_status === 'restricted'} section={section as DriverSection} onNavigate={navigate} />
     }
     switch (section) {
       case 'Assigned Trips':
@@ -1346,7 +1346,7 @@ function App() {
           <div className="topbar-actions">
             <button className="icon-button theme-toggle" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon /> : <Sun />}</button>
             <button className="icon-button notification-toggle" aria-label="Open notifications" onClick={() => navigate(workspace === 'Passenger' ? 'Notifications' : workspace === 'Admin' ? 'Notifications' : 'Notifications')}><Bell />{(authMode === 'supabase' ? transportNotifications.some((item) => !item.readAt) : !readNotifications || endTripRequested) && <i />}</button>
-            {authSnapshot && <div className="user-chip"><span className="avatar">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span><span>{authSnapshot.profile.full_name || authSnapshot.user.email || 'SureSeat account'}<small>{workspace === 'Admin' ? 'Admin access' : accountRestricted ? 'Passenger booking restricted' : 'Signed in'}</small></span></div>}
+            {authSnapshot && <div className="user-chip"><span className="avatar">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span><span>{authSnapshot.profile.full_name || authSnapshot.user.email || 'SureSeat account'}<small>{workspace === 'Admin' ? 'Admin access' : accountRestricted ? 'Identity verification required' : 'Signed in'}</small></span></div>}
             {!authSnapshot && <div className="user-chip"><span className="avatar">{workspace === 'Admin' ? 'A' : workspace === 'Driver' ? 'K' : 'C'}</span><span>{workspace === 'Admin' ? 'Admin' : workspace === 'Driver' ? 'Kwame Mensah' : 'Commuter'}<small>Preview account</small></span></div>}
             {workspace === 'Admin' && isPlatformAdmin && <label className="admin-department-switcher"><span>Department</span><select aria-label="Switch admin department" value={adminDepartment} onChange={(event) => switchAdminDepartment(event.target.value as AdminDepartment)}>{Object.entries(adminDepartmentLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>}
             {authSnapshot && <button className="button button-secondary topbar-signout" type="button" aria-label="Sign out" onClick={() => void handleSignOut()}><LogOut /><span>Sign out</span></button>}
@@ -1533,37 +1533,12 @@ function PassengerHome({ navigate, booking, subscription, routes, showPreviewDat
   </div>
 }
 
-function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => void; authSnapshot: AuthSnapshot | null }) {
-  const { submitIdentityVerification, updateOwnProfile, updateProfilePhoto } = useAuth()
-  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(null)
-  const [photoBusy, setPhotoBusy] = useState(false)
-  const [photoError, setPhotoError] = useState('')
+function IdentitySubmission({ authSnapshot }: { authSnapshot: AuthSnapshot }) {
+  const { submitIdentityVerification } = useAuth()
   const [identityDocument, setIdentityDocument] = useState<File | null>(null)
-  const [profileName, setProfileName] = useState(authSnapshot?.profile.full_name ?? '')
-  const [profilePhone, setProfilePhone] = useState(authSnapshot?.profile.phone ?? '')
-  const [profileBusy, setProfileBusy] = useState(false)
-  const [profileError, setProfileError] = useState('')
-  const [profileSaved, setProfileSaved] = useState(false)
   const [identityUploadBusy, setIdentityUploadBusy] = useState(false)
   const [identityUploadError, setIdentityUploadError] = useState('')
   const [identityUploadMessage, setIdentityUploadMessage] = useState('')
-
-  useEffect(() => {
-    let active = true
-    if (!authSnapshot?.profile.avatar_path) {
-      const timer = window.setTimeout(() => setProfilePhotoUrl(null), 0)
-      return () => { active = false; window.clearTimeout(timer) }
-    }
-    void sureSeatAuth.getOwnProfilePhotoUrl().then((url) => {
-      if (active) setProfilePhotoUrl(url)
-    }).catch(() => {
-      if (active) setProfilePhotoUrl(null)
-    })
-    return () => { active = false }
-  }, [authSnapshot?.profile.avatar_path])
-
-  if (authSnapshot) {
-    const deadline = new Date(authSnapshot.profile.verification_deadline_at)
     const restricted = isAccountRestricted(authSnapshot.profile)
     const verificationLabel = authSnapshot.profile.identity_verified_at
       ? 'Approved'
@@ -1590,6 +1565,62 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
         setIdentityUploadBusy(false)
       }
     }
+  return <>
+          <div className="verification-note"><ShieldCheck /><span><strong>Ghana Card verification</strong><small>{restricted
+            ? 'Identity approval is required for bookings, subscriptions, driver drop-offs and closing departures. After approval, reload this page.'
+            : 'Identity documents are stored privately and reviewed by authorized SureSeat staff.'}</small></span></div>
+          {identityUploadError && <p className="auth-feedback auth-error" role="alert">{identityUploadError}</p>}
+          {identityUploadMessage && <p className="auth-feedback auth-success" role="status">{identityUploadMessage}</p>}
+          {verificationPending
+            ? <p className="auth-feedback auth-warning" role="status">Your identity document is pending manual review. Reload after approval to refresh your access.</p>
+            : !verificationApproved && <form className="identity-upload-form" onSubmit={(event) => void submitDocument(event)}>
+              <label className="field">Ghana Card document (JPG, PNG, or PDF; maximum 10 MB)
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,application/pdf"
+                  onChange={(event) => setIdentityDocument(event.target.files?.[0] ?? null)}
+                  disabled={identityUploadBusy}
+                  required
+                />
+              </label>
+              <button className="button button-primary" type="submit" disabled={identityUploadBusy || !identityDocument}>
+                <FileCheck2 />{identityUploadBusy ? 'Uploading securely…' : 'Submit for verification'}
+              </button>
+            </form>}
+  </>
+}
+
+function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => void; authSnapshot: AuthSnapshot | null }) {
+  const { updateOwnProfile, updateProfilePhoto } = useAuth()
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState<string | null>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoError, setPhotoError] = useState('')
+  const [profileName, setProfileName] = useState(authSnapshot?.profile.full_name ?? '')
+  const [profilePhone, setProfilePhone] = useState(authSnapshot?.profile.phone ?? '')
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [profileSaved, setProfileSaved] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    if (!authSnapshot?.profile.avatar_path) {
+      const timer = window.setTimeout(() => setProfilePhotoUrl(null), 0)
+      return () => { active = false; window.clearTimeout(timer) }
+    }
+    void sureSeatAuth.getOwnProfilePhotoUrl().then((url) => {
+      if (active) setProfilePhotoUrl(url)
+    }).catch(() => {
+      if (active) setProfilePhotoUrl(null)
+    })
+    return () => { active = false }
+  }, [authSnapshot?.profile.avatar_path])
+
+  if (authSnapshot) {
+    const deadline = new Date(authSnapshot.profile.verification_deadline_at)
+    const restricted = isAccountRestricted(authSnapshot.profile)
+    const verificationLabel = authSnapshot.profile.identity_verified_at
+      ? 'Approved'
+      : authSnapshot.identityVerificationStatus ?? 'Not submitted'
 
     async function saveProfile(event: FormEvent<HTMLFormElement>) {
       event.preventDefault()
@@ -1630,7 +1661,7 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
           <div className="profile-header">
             {profilePhotoUrl ? <img className="avatar avatar-large profile-photo" src={profilePhotoUrl} alt="Your profile" /> : <span className="avatar avatar-large">{(authSnapshot.profile.full_name?.trim().charAt(0) || authSnapshot.user.email?.charAt(0) || 'S').toUpperCase()}</span>}
             <div><h2>{authSnapshot.profile.full_name || 'Passenger account'}</h2><p className="muted">{authSnapshot.user.email}</p></div>
-            <span className={`status-pill${restricted ? ' status-warning' : ''}`}>{restricted ? 'Passenger booking restricted' : 'Account active'}</span>
+            <span className={`status-pill${restricted ? ' status-warning' : ''}`}>{restricted ? 'Identity verification required' : 'Account active'}</span>
           </div>
           <div className="profile-photo-control">
             <label className="field">Profile photo (JPG, PNG, or WebP; maximum 5 MB)
@@ -1656,27 +1687,7 @@ function ProfileScreen({ toast, authSnapshot }: { toast: (message: string) => vo
             <div><small>VERIFICATION DEADLINE</small><strong>{Number.isNaN(deadline.getTime()) ? 'Unavailable' : deadline.toLocaleString()}</strong></div>
             {authSnapshot.driverApplicationStatus && <div><small>DRIVER APPLICATION</small><strong>{authSnapshot.driverApplicationStatus}</strong></div>}
           </div>
-          <div className="verification-note"><ShieldCheck /><span><strong>Ghana Card verification</strong><small>{restricted
-            ? 'Passenger booking and subscription actions are restricted until verification is approved. Sign-in and any assigned staff, Driver, or Admin access remain active.'
-            : 'Identity documents are stored privately and reviewed by authorized SureSeat staff.'}</small></span></div>
-          {identityUploadError && <p className="auth-feedback auth-error" role="alert">{identityUploadError}</p>}
-          {identityUploadMessage && <p className="auth-feedback auth-success" role="status">{identityUploadMessage}</p>}
-          {verificationPending
-            ? <p className="auth-feedback auth-warning" role="status">Your identity document is pending manual review. You can continue using passenger features during the verification period.</p>
-            : !verificationApproved && <form className="identity-upload-form" onSubmit={(event) => void submitDocument(event)}>
-              <label className="field">Ghana Card document (JPG, PNG, or PDF; maximum 10 MB)
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,application/pdf"
-                  onChange={(event) => setIdentityDocument(event.target.files?.[0] ?? null)}
-                  disabled={identityUploadBusy}
-                  required
-                />
-              </label>
-              <button className="button button-primary" type="submit" disabled={identityUploadBusy || !identityDocument}>
-                <FileCheck2 />{identityUploadBusy ? 'Uploading securely…' : 'Submit for verification'}
-              </button>
-            </form>}
+          <IdentitySubmission authSnapshot={authSnapshot} />
           <button type="button" className="button button-secondary" onClick={() => toast('Contact SureSeat support if you need help with verification.')}>Contact support about verification</button>
         </section>
       </>
@@ -1698,6 +1709,7 @@ function DriverProfile({ showPreviewData, authSnapshot }: { showPreviewData: boo
       <div className="panel profile-form"><div className="profile-header"><span className="avatar avatar-large">{initial}</span><div><h2>{name}</h2><p className="muted">{authSnapshot?.user.email ?? 'Email unavailable'}</p></div><span className="status-pill">{authSnapshot?.driverApplicationStatus ?? 'Status unavailable'}</span></div>
         {authSnapshot&&<div className="button-row"><a className="button button-secondary" href="/workspace">Switch Workspace</a>{!authSnapshot.roles.includes('passenger')&&<a className="button button-primary" href="/workspace?enroll=1">Activate Passenger Access</a>}</div>}
       {authSnapshot && <DriverProfileEditor authSnapshot={authSnapshot} />}
+      {authSnapshot && <section className="panel"><IdentitySubmission key={authSnapshot.user.id} authSnapshot={authSnapshot} /></section>}
         <div className="profile-details"><div><small>DRIVER APPLICATION</small><strong>{authSnapshot?.driverApplicationStatus ?? 'Unavailable'}</strong></div><div><small>ACCOUNT STATUS</small><strong>{authSnapshot?.profile.account_status ?? 'Unavailable'}</strong></div></div>
         <p className="preview-note">Sensitive driver identity documents are available only in the authorized onboarding review workflow.</p>
       </div>

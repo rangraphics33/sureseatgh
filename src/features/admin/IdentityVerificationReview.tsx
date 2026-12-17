@@ -172,8 +172,8 @@ export default function IdentityVerificationReview() {
               </div>
               : <div className="identity-review-empty">
                 <CheckCircle2 />
-                <h3>No pending applications</h3>
-                <p>New identity-verification submissions will appear here.</p>
+                <h3>No pending identity submissions</h3>
+                <p>Driver application approval is separate. A Ghana Card must be submitted through the account profile before it appears here.</p>
               </div>}
       </div>
 

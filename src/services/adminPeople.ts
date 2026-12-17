@@ -32,7 +32,7 @@ export interface AdminDriverRoutePreference {
 }
 
 function throwOnError(error: { message: string } | null, action: string) {
-  if (error) throw toUserFacingError(error, 'Account information could not be updated. Please try again.', action)
+  if (error) throw toUserFacingError(error, action + '. Please try again.', action)
 }
 
 export const adminPeopleService = {
@@ -50,7 +50,7 @@ export const adminPeopleService = {
   async listDocuments(userId: string, role: AdminPersonRole, allowIdentity: boolean, allowDriver: boolean): Promise<AdminPersonDocument[]> {
     const client = getSupabaseClient()
     const documents: AdminPersonDocument[] = []
-    if (role === 'passenger' && allowIdentity) {
+    if ((role === 'passenger' || role === 'driver') && allowIdentity) {
       const { data, error } = await client.from('identity_verifications')
         .select('id, status, created_at').eq('user_id', userId).order('created_at', { ascending: false })
       throwOnError(error, 'Could not load identity document list')
